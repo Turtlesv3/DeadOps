@@ -102,6 +102,20 @@ static bool g_ready = false;
 using DbFindFn = uint64_t (*)(int type, uint64_t hash, char flag, int a4);
 static DbFindFn g_dbFind = nullptr;
 
+// Every surrogate include-table edit patchSurrogateInclude() makes is recorded
+// so restoreInstalledEntry() can put the exact original bytes back. Game-owned
+// buffers are never ours to leave modified.
+struct IncludePatch {
+    uint64_t buf;         // surrogate GSC buffer address
+    uint32_t countOff;    // offset of include count inside that buffer
+    uint16_t oldCount;    // include count before our edit
+    uint32_t slotOff;     // offset of the include slot we wrote
+    uint64_t oldSlot;     // 8-byte slot value before our edit
+    bool     countChanged;// true for an append (count field was modified)
+};
+static IncludePatch g_includePatches[5];
+static int g_includePatchCount = 0;
+
 static bool readBytes(void* dst, uint64_t addr, uint32_t len) {
     if (!addr || !len) return false;
     // The pool-descriptor candidates below are version-specific guesses. A
@@ -226,21 +240,51 @@ static uint64_t findSptEntry(uint64_t hash) {
     return 0;
 }
 
+// Undo the surrogate include-table edits recorded by patchSurrogateInclude().
+// Restore the count first so the appended slot drops out of the counted range,
+// then put back the exact slot bytes we overwrote.
+static void revertIncludePatches() {
+    for (int i = 0; i < g_includePatchCount; ++i) {
+        const IncludePatch& p = g_includePatches[i];
+        uint16_t oldCount = p.oldCount;
+        uint64_t oldSlot = p.oldSlot;
+        if (p.countChanged)
+            writeBytes(&oldCount, p.buf + p.countOff, sizeof(oldCount));
+        writeBytes(&oldSlot, p.buf + p.slotOff, sizeof(oldSlot));
+    }
+    g_includePatchCount = 0;
+}
+
 // Restore the pristine SPT entry for the installed target. Re-resolve the
 // header by hash at restore time: after a map reload / parsetree rebuild the
 // pool may have been reallocated, so g_savedHeader can be stale. Prefer a
 // freshly-resolved header; if resolution fails, fall back to the saved one as
 // the game may simply not have rebuilt the pool.
+//
+// installStaged() touched only the buffer pointer (+0x08) and the size (+0x10).
+// Restore just those two fields on top of the freshly-read entry; copying the
+// whole 0x18 snapshot would clobber the new pool's hash/metadata with stale
+// values from the old pool.
 static void restoreInstalledEntry() {
     if (!g_hasSavedEntry) return;
     uint64_t hdr = 0;
-    if (g_installedTarget && g_dbFind) hdr = findSptEntry(g_installedTarget);
+    if (g_installedTarget) hdr = findSptEntry(g_installedTarget);
     if (!hdr) hdr = g_savedHeader;
     if (hdr) {
-        writeBytes(g_savedEntry, hdr, sizeof(g_savedEntry));
-        dbgPrint("[T9] restored SPT entry via hdr=0x%llX (saved=0x%llX)",
-                 (unsigned long long)hdr, (unsigned long long)g_savedHeader);
+        uint8_t entry[0x18];
+        if (readBytes(entry, hdr, sizeof(entry))) {
+            memcpy(entry + kOffBuffer, g_savedEntry + kOffBuffer, 8);
+            memcpy(entry + 0x10, g_savedEntry + 0x10, 4);
+            if (writeBytes(entry, hdr, sizeof(entry)))
+                dbgPrint("[T9] restored SPT entry via hdr=0x%llX (saved=0x%llX)",
+                         (unsigned long long)hdr, (unsigned long long)g_savedHeader);
+            else
+                errPrint("[T9] restore SPT entry write failed hdr=0x%llX",
+                         (unsigned long long)hdr);
+        }
     }
+    // Put the surrogate include tables back before retiring our buffer.
+    revertIncludePatches();
     retireBuffer((char*)g_installed);
     g_installed = 0;
     g_hasSavedEntry = false;
@@ -249,6 +293,19 @@ static void restoreInstalledEntry() {
 }
 
 // ---- include-table patch (the step that makes the game load our script) ---
+static void recordIncludePatch(uint64_t buf, uint32_t countOff, uint16_t oldCount,
+                               uint32_t slotOff, uint64_t oldSlot, bool countChanged) {
+    if (g_includePatchCount >= (int)(sizeof(g_includePatches) / sizeof(g_includePatches[0])))
+        return;
+    IncludePatch& p = g_includePatches[g_includePatchCount++];
+    p.buf = buf;
+    p.countOff = countOff;
+    p.oldCount = oldCount;
+    p.slotOff = slotOff;
+    p.oldSlot = oldSlot;
+    p.countChanged = countChanged;
+}
+
 static bool patchSurrogateInclude(uint64_t surHash, uint64_t surHdr, uint64_t targetHash) {
     uint64_t surBuf = 0;
     if (!readBytes(&surBuf, surHdr + kOffBuffer, 8) || !surBuf) return false;
@@ -276,9 +333,17 @@ static bool patchSurrogateInclude(uint64_t surHash, uint64_t surHdr, uint64_t ta
     uint32_t end = incOff + (uint32_t)(incCount + 1) * 8;
     if (!nextSec || end <= nextSec) {
         uint64_t h = targetHash;
-        if (!writeBytes(&h, surBuf + incOff + (uint32_t)incCount * 8, 8)) return false;
+        const uint32_t slotOff = incOff + (uint32_t)incCount * 8;
+        uint64_t oldSlot = 0;
+        readBytes(&oldSlot, surBuf + slotOff, 8); // slack bytes, restored verbatim
+        if (!writeBytes(&h, surBuf + slotOff, 8)) return false;
         uint16_t nc = incCount + 1;
-        if (!writeBytes(&nc, surBuf + kOffIncCount, 2)) return false;
+        if (!writeBytes(&nc, surBuf + kOffIncCount, 2)) {
+            // Slot is already changed even though the count write failed.
+            recordIncludePatch(surBuf, kOffIncCount, incCount, slotOff, oldSlot, false);
+            return false;
+        }
+        recordIncludePatch(surBuf, kOffIncCount, incCount, slotOff, oldSlot, true);
         dbgPrint("[T9] APPENDED target at include slot %u", incCount);
         return true;
     }
@@ -287,10 +352,13 @@ static bool patchSurrogateInclude(uint64_t surHash, uint64_t surHdr, uint64_t ta
     // surrogate, exactly as the working PRX does.
     if (surHash == kSurrogates[0] && incCount > 5) {
         uint64_t slot = 0;
-        if (!readBytes(&slot, surBuf + incOff + 5 * 8, 8)) return false;
+        const uint32_t slotOff = incOff + 5 * 8;
+        if (!readBytes(&slot, surBuf + slotOff, 8)) return false;
         if (slot == kSafeSlotValue) {
             uint64_t h = targetHash;
-            if (!writeBytes(&h, surBuf + incOff + 5 * 8, 8)) return false;
+            if (!writeBytes(&h, surBuf + slotOff, 8)) return false;
+            // The count field was not touched by an overwrite.
+            recordIncludePatch(surBuf, kOffIncCount, incCount, slotOff, slot, false);
             dbgPrint("[T9] OVERWROTE safe slot 5 with target");
             return true;
         }
@@ -307,7 +375,6 @@ static void installStaged(uint64_t header) {
 
     uint64_t curBuf = 0;
     if (!readBytes(&curBuf, header + kOffBuffer, 8) || !curBuf) { g_installing=false; return; }
-    if (!g_savedHeader) g_savedHeader = header;
     if (curBuf == g_installed) { g_installing=false; return; }
 
     // Copy the original checksum (u32 @ +0x08) and ScriptName (u64 @ +0x10).
@@ -331,23 +398,31 @@ static void installStaged(uint64_t header) {
     // pattern over ALL entries plus the section-end check, so menu files from
     // other compilers (which have no such prefix) are left untouched.
     {
+        // All cursor math is 64-bit and every access is checked by subtraction,
+        // so a corrupt .gscc cannot wrap an offset into a valid-looking range.
+        const uint64_t limit = (uint64_t)g_stagedLen;
         uint16_t strCount = *(uint16_t*)(dst + 0x18);
-        uint32_t strOff   = *(uint32_t*)(dst + 0x30);
-        bool ok = (strCount > 0) && (strOff + 8u <= g_stagedLen);
-        uint32_t p = strOff;
+        uint64_t strOff   = *(uint32_t*)(dst + 0x30);
+        bool ok = (strCount > 0) && (strOff <= limit) && (limit - strOff >= 8);
+        uint64_t p = strOff;
         for (uint16_t i = 0; ok && i < strCount; ++i) {
-            if (p + 8 > g_stagedLen) { ok = false; break; }
-            uint32_t so = *(uint32_t*)(dst + p);
-            uint8_t na = *(uint8_t*)(dst + p + 4);
-            if (so + 4 >= g_stagedLen || (uint8_t)dst[so] != 0x8B ||
-                (uint8_t)dst[so + 2] != 0x00) { ok = false; break; }
-            p += 8u + 4u * na;
+            if (p > limit || limit - p < 8) { ok = false; break; }
+            uint64_t so = *(uint32_t*)(dst + p);
+            uint64_t na = *(uint8_t*)(dst + p + 4);
+            if (so > limit || limit - so < 4 ||
+                (uint8_t)dst[so] != 0x8B || (uint8_t)dst[so + 2] != 0x00) { ok = false; break; }
+            uint64_t step = 8 + 4 * na;
+            if (p > limit || limit - p < step) { ok = false; break; }
+            p += step;
         }
         if (ok && p == *(uint32_t*)(dst + 0x44)) {
             p = strOff;
             for (uint16_t i = 0; i < strCount; ++i) {
+                if (p > limit || limit - p < 8) break;
                 *(uint32_t*)(dst + p) += 3u;
-                p += 8u + 4u * (uint8_t)dst[p + 4];
+                uint64_t step = 8 + 4 * (uint64_t)(uint8_t)dst[p + 4];
+                if (p > limit || limit - p < step) break;
+                p += step;
             }
             dbgPrint("[T9] string-table repointed %u entries", strCount);
         }
@@ -362,10 +437,19 @@ static void installStaged(uint64_t header) {
     // links it on the next parsetree build (no ScrLink call).
     uint8_t entry[0x18];
     if (!readBytes(entry, header, sizeof(entry))) { free(dst); g_installing=false; return; }
-    if (!g_hasSavedEntry) { memcpy(g_savedEntry, entry, sizeof(entry)); g_hasSavedEntry = true; }
+    uint8_t original[0x18];
+    memcpy(original, entry, sizeof(entry));
     *(uint64_t*)(entry + kOffBuffer) = (uint64_t)dst;
     *(uint32_t*)(entry + 0x10) = (uint32_t)g_stagedLen;
-    writeBytes(entry, header, sizeof(entry));
+    if (!writeBytes(entry, header, sizeof(entry))) {
+        errPrint("[T9] SPT entry write failed, install aborted");
+        free(dst);
+        g_installing = false;
+        return; // g_installed / g_savedEntry / g_savedHeader stay untouched
+    }
+    // Commit state only after the entry really points at the new buffer.
+    if (!g_savedHeader) g_savedHeader = header;
+    if (!g_hasSavedEntry) { memcpy(g_savedEntry, original, sizeof(original)); g_hasSavedEntry = true; }
     g_installed = (uint64_t)dst;
 
     dbgPrint("[T9] INSTALLED hdr=0x%llX orig=0x%llX -> 0x%llX len=%u crc8=0x%llX",
@@ -426,7 +510,31 @@ bool t9::init(uint64_t base) {
     }
 
     // Read-only DB lookup; no detour is installed (that caused the crash).
-    g_dbFind = (DbFindFn)(g_base + (kDbLookupAddr - 0x400000ULL));
+    // The address is version-specific, so bind it only when it lands in an
+    // executable mapping and starts with a plausible x86-64 prologue. On a
+    // mismatch stay null and findSptEntry() falls back to the pool scan only.
+    g_dbFind = nullptr;
+    const uint64_t fn = g_base + (kDbLookupAddr - 0x400000ULL);
+    SceKernelVirtualQueryInfo vq;
+    memset(&vq, 0, sizeof(vq));
+    const bool exec = sceKernelVirtualQuery((void*)(uintptr_t)fn, 0, &vq, sizeof(vq)) >= 0 &&
+                      (vq.protection & 4) != 0 &&
+                      fn >= (uint64_t)vq.start && fn < (uint64_t)vq.end;
+    uint8_t pro[8] = {0};
+    if (exec && readBytes(pro, fn, sizeof(pro))) {
+        // push rbp / push r12-r15 / REX prefix / sub rsp / xor / push / jmp-call
+        static const uint8_t kPrologueBytes[] = {
+            0x55, 0x41, 0x40, 0x48, 0x49, 0x4C, 0x4D,
+            0x31, 0x33, 0x53, 0x56, 0x57, 0xe8, 0xe9, 0xf3
+        };
+        bool plausible = false;
+        for (uint8_t b : kPrologueBytes) {
+            if (pro[0] == b) { plausible = true; break; }
+        }
+        if (plausible) g_dbFind = (DbFindFn)fn;
+    }
+    dbgPrint("[T9] DB lookup %s @0x%llX", g_dbFind ? "bound" : "unbound - pool scan only",
+             (unsigned long long)fn);
     g_ready = true;
     dbgPrint("[T9] init OK scripts=%d", g_scriptCount);
     return true;
@@ -483,9 +591,16 @@ int t9::reloadConfig() {
                     dbgPrint("[T9] refresh re-staged %s len=%zu", g_scripts[newApplied].name, len);
                     t9::Mode mode = g_scripts[newApplied].mode;
                     uint64_t targetHash = targetHashForMode(mode);
+                    // restoreInstalledEntry() reverted the surrogate include
+                    // edits, so re-apply them before the fresh install.
+                    for (uint64_t sh : kSurrogates) {
+                        uint64_t surHdr = findSptEntry(sh);
+                        if (surHdr) patchSurrogateInclude(sh, surHdr, targetHash);
+                    }
                     uint64_t hdr = findSptEntry(targetHash);
                     if (hdr) { g_installedTarget = targetHash; installStaged(hdr); }
                     else dbgPrint("[T9] refresh WARN: target not found");
+                    if (!g_installed) revertIncludePatches();
                 }
             } else {
                 if (data) free(data);
@@ -534,7 +649,7 @@ bool t9::apply(int i, char* status, size_t statusCap) {
     }
 
     // Stage the specifically selected script (not always #0), then install.
-    if (!g_installed && g_dbFind && stageScript(i)) {
+    if (!g_installed && stageScript(i)) {
         // Pick the target by mode: ZM and MP use DIFFERENT clientids scripts.
         t9::Mode mode = (i >= 0 && i < g_scriptCount) ? g_scripts[i].mode : t9::MODE_ZM;
         uint64_t targetHash = targetHashForMode(mode);
@@ -556,6 +671,7 @@ bool t9::apply(int i, char* status, size_t statusCap) {
         dbgPrint("[T9] target lookup -> 0x%llX", (unsigned long long)hdr);
         if (hdr) { g_installedTarget = targetHash; installStaged(hdr); }
         else dbgPrint("[T9] WARN: target not found for this mode");
+        if (!g_installed) revertIncludePatches();
     }
     bool ok = g_installed != 0;
     if (ok) g_appliedIndex = i;

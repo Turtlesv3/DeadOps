@@ -235,6 +235,19 @@ static bool ensureSlot() {
     return false;
 }
 
+// A slot resolved at startup can go stale after a map reload: the game rebuilds
+// its parse trees and the old address may now hold unrelated data. Re-validate
+// it before every inject/restore and re-resolve from scratch if it no longer
+// looks like a ScriptParseTree.
+static bool revalidateSlot() {
+    if (g_slotAddr) {
+        ScriptParseTree t;
+        if (readSlotAt(g_slotAddr, &t) && looksLikeScriptParseTree(t)) return true;
+        g_slotAddr = 0;
+    }
+    return ensureSlot();
+}
+
 void logSlotStatus() {
     if (ensureSlot()) {
         ScriptParseTree t;
@@ -252,7 +265,7 @@ bool inject(const char* asset_name, void* original_entry, const void* data, size
     (void)asset_name;
     (void)original_entry;
     if (!isReady() || !data || data_size == 0 || data_size > kMaxScriptSize) return false;
-    if (!ensureSlot()) {
+    if (!revalidateSlot()) {
         errPrint("[T7-SPT] inject FAILED: slot not found (game still loading?)");
         return false;
     }
@@ -289,7 +302,13 @@ bool inject(const char* asset_name, void* original_entry, const void* data, size
         return false;
     }
     uint32_t len = (uint32_t)data_size;
-    writeBytes(&len, g_slotAddr + 0x08, sizeof(len));
+    if (!writeBytes(&len, g_slotAddr + 0x08, sizeof(len))) {
+        errPrint("[T7-SPT] inject FAILED: write length");
+        // Undo the pointer swap so the slot keeps pointing at a valid buffer.
+        writeBytes(&tree.buffer, g_slotAddr + kBufferFieldOffset, sizeof(tree.buffer));
+        free(mem);
+        return false;
+    }
 
     retireBuffer(g_injectedBuffer);
     g_injectedBuffer = mem;
@@ -301,11 +320,25 @@ bool inject(const char* asset_name, void* original_entry, const void* data, size
 
 bool restore(const char* asset_name) {
     (void)asset_name;
-    if (!isReady() || !g_hasInjection || !g_slotAddr) return false;
+    if (!isReady() || !g_hasInjection) return false;
+    if (!revalidateSlot()) {
+        errPrint("[T7-SPT] restore FAILED: slot not found (game still loading?)");
+        return false;
+    }
 
     if (g_originalBuffer) {
-        writeBytes(&g_originalBuffer, g_slotAddr + kBufferFieldOffset, sizeof(g_originalBuffer));
-        writeBytes(&g_originalLength, g_slotAddr + 0x08, sizeof(g_originalLength));
+        if (!writeBytes(&g_originalBuffer, g_slotAddr + kBufferFieldOffset,
+                        sizeof(g_originalBuffer))) {
+            errPrint("[T7-SPT] restore FAILED: write original buffer ptr");
+            return false;
+        }
+        if (!writeBytes(&g_originalLength, g_slotAddr + 0x08, sizeof(g_originalLength))) {
+            errPrint("[T7-SPT] restore FAILED: write original length");
+            // Put the injected pointer back so the slot stays self-consistent.
+            writeBytes(&g_injectedBuffer, g_slotAddr + kBufferFieldOffset,
+                       sizeof(g_injectedBuffer));
+            return false;
+        }
     }
     retireBuffer(g_injectedBuffer);
     g_injectedBuffer = nullptr;

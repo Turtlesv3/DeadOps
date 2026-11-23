@@ -10,9 +10,17 @@
 #include "overlay.hpp"
 #include "console.hpp"
 
+#include <atomic>
+
 #include <kernel.h>
 #include <pad.h>
 #include <user_service.h>
+
+// Shutdown coordination shared with main.cpp. Defined there; the pad hook
+// increments the in-flight count so stop_thread can drain hooks before it
+// destroys the menu mutexes this file owns.
+extern std::atomic<bool> g_shuttingDown;
+extern std::atomic<int> g_inFlightHooks;
 
 // Only OPTIONS is still handled here; all menu/overlay buttons are processed
 // by overlay::handlePadInput.
@@ -32,6 +40,16 @@ private:
     ScePthreadMutex& m_;
 };
 
+// Keeps stop_thread's in-flight count balanced across every early return in
+// the pad hook.
+class PadInFlightGuard {
+public:
+    PadInFlightGuard() { g_inFlightHooks.fetch_add(1, std::memory_order_acq_rel); }
+    ~PadInFlightGuard() { g_inFlightHooks.fetch_sub(1, std::memory_order_acq_rel); }
+    PadInFlightGuard(const PadInFlightGuard&) = delete;
+    PadInFlightGuard& operator=(const PadInFlightGuard&) = delete;
+};
+
 struct ScriptItem {
     char path[512];
     char display[256];
@@ -41,6 +59,10 @@ struct ScriptItem {
 };
 
 static ScePthreadMutex g_menuLock;
+// Separate from g_menuLock: setMessage() is called from paths that already
+// hold g_menuLock, so reusing it would self-deadlock.
+static ScePthreadMutex g_messageLock;
+static bool g_locksInitialized = false;
 static ScriptItem g_items[64];
 static int g_itemCount = 0;
 static int g_selected = 0;
@@ -391,10 +413,13 @@ static void unloadSelected() {
 // Hooked scePadReadState — called by the game with its own handle/data.
 // (Named scePadReadState_h to match the createDetour macro.)
 static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
+    PadInFlightGuard inFlight;
     int32_t ret = scePadReadState_s(handle, data);
     if (ret < 0 || !data) return ret;
 
-    if (!g_initialized) return ret;
+    // Once shutdown starts, stop touching menu/overlay state (their mutexes
+    // are about to be destroyed). The real pad state still passes through.
+    if (g_shuttingDown.load(std::memory_order_acquire) || !g_initialized) return ret;
 
     console::tick(); // always runs, even if overlay rendering is stalled
     if (isT7()) t7_spt::tick(); // silently re-resolve the SPT slot until ready
@@ -458,8 +483,16 @@ bool isPathActive(const char* path) {
     return true;
 }
 
-void init() {
+void initLock() {
+    if (g_locksInitialized) return;
     scePthreadMutexInit(&g_menuLock, nullptr, "Menu");
+    scePthreadMutexInit(&g_messageLock, nullptr, "MenuMsg");
+    g_locksInitialized = true;
+}
+
+void init() {
+    // g_menuLock is initialised by initLock(), called early in start_thread
+    // before any detour can reach isPathActive(). Do NOT re-init here.
     refresh();
 
     createDetour(scePadReadState, (uint64_t)(uintptr_t)scePadReadState);
@@ -472,10 +505,16 @@ void init() {
     menuLog("init OK");
 }
 
-void shutdown() {
+void beginShutdown() {
     g_initialized = false;
     removeDetour(scePadReadState);
+}
+
+void shutdown() {
+    if (!g_locksInitialized) return;
     scePthreadMutexDestroy(&g_menuLock);
+    scePthreadMutexDestroy(&g_messageLock);
+    g_locksInitialized = false;
 }
 
 // ---- Overlay-facing state API -------------------------------------------
@@ -523,9 +562,15 @@ int overlayMove(int delta) {
 // Last action message shown in the overlay status bar.
 static char g_lastMessage[192] = "Ready";
 static void setMessage(const char* fmt, ...) {
+    char body[192];
     va_list va; va_start(va, fmt);
-    vsnprintf(g_lastMessage, sizeof(g_lastMessage), fmt, va);
+    vsnprintf(body, sizeof(body), fmt, va);
     va_end(va);
+    // Pad thread writes here; overlay render thread reads in
+    // overlayLastMessage(). Dedicated lock avoids g_menuLock re-entrancy.
+    scePthreadMutexLock(&g_messageLock);
+    snprintf(g_lastMessage, sizeof(g_lastMessage), "%s", body);
+    scePthreadMutexUnlock(&g_messageLock);
 }
 
 void overlayInject() {
@@ -577,7 +622,9 @@ void overlayRefresh() {
 
 void overlayLastMessage(char* out, int cap) {
     if (!out || cap <= 0) return;
+    scePthreadMutexLock(&g_messageLock);
     snprintf(out, cap, "%s", g_lastMessage);
+    scePthreadMutexUnlock(&g_messageLock);
 }
 
 void overlaySetStatus(const char* msg) {

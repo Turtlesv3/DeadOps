@@ -250,7 +250,13 @@ static bool detourInRel32Range(uint64_t From, uint64_t To)
 
 static bool detourWriteVerified(void* Address, const uint8_t* Bytes, size_t Size)
 {
-    sceKernelMprotect(Address, Size, VM_PROT_ALL);
+    if (sceKernelMprotect(Address, Size, VM_PROT_ALL) < 0)
+    {
+        dbgPrint("[Detour] mprotect failed for 0x%llX (%zu bytes), skipping write",
+            (unsigned long long)(uintptr_t)Address, Size);
+        return false;
+    }
+
     memcpy(Address, Bytes, Size);
 
     if (memcmp(Address, Bytes, Size) != 0)

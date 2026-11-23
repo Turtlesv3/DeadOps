@@ -605,8 +605,14 @@ static const gameInfo* detectGameByTitleId(const char* titleId)
 
 uintptr_t findDbFindXAssetHeader()
 {
+    // Hard budgets so module_start cannot stall on a huge/odd address space.
+    constexpr size_t kTotalScanCap = 256u * 1024u * 1024u; // 256 MB across all regions
+    constexpr size_t kRegionScanCap = 64u * 1024u * 1024u; // 64 MB in any one region
+    constexpr size_t kMaxCandidatesPerRegion = 1u << 20;   // bound nested work/region
+
     SceKernelVirtualQueryInfo info;
     void* addr = nullptr;
+    size_t totalScanned = 0;
     while (sceKernelVirtualQuery(addr, SCE_KERNEL_VQ_FIND_NEXT, &info, sizeof(info)) >= 0)
     {
         uintptr_t s = (uintptr_t)info.start;
@@ -616,9 +622,16 @@ uintptr_t findDbFindXAssetHeader()
         // look in executable-ish readable regions
         if ((info.protection & 1) == 0) continue;
         if (e - s < 0x100) continue;
-        // scan
+        if (totalScanned >= kTotalScanCap) break;
+
+        size_t regionLen = (size_t)(e - s);
+        if (regionLen > kRegionScanCap) regionLen = kRegionScanCap;
+        size_t remaining = kTotalScanCap - totalScanned;
+        size_t len = regionLen < remaining ? regionLen : remaining;
+        totalScanned += len;
+
         uint8_t* base = (uint8_t*)s;
-        size_t len = (size_t)(e - s);
+        size_t candidates = 0;
         for (size_t i = 0; i + 5 < len; i++)
         {
             // mov edi, imm32 => BF XX XX XX XX
@@ -628,6 +641,10 @@ uintptr_t findDbFindXAssetHeader()
             uint32_t imm = *(uint32_t*)(base + i + 1);
             if (!isScriptAssetType(imm))
                 continue;
+            // Only real candidates drive the nested j/k loops below; cap them
+            // so a noisy region cannot burn unbounded time in nested work.
+            if (++candidates > kMaxCandidatesPerRegion)
+                break;
 
             // look for E8 call within next 64 bytes
             for (size_t j = i + 5; j < i + 5 + 64 && j + 5 <= len; j++)

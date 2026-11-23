@@ -42,6 +42,9 @@ static uint32_t g_crcOffset       = 0x08;
 static bool g_runDiscover       = false;
 static uint32_t g_discoverDelay = 15000;
 static int64_t g_slide          = 0;   // runtime base - image base
+// Protects the image-relative offset globals and per-mode layout while the
+// pad thread reloads config and the detached discover thread snapshots them.
+static std::mutex g_offsetsMutex;
 
 // gscbin layout: "GSC\0" + compressedLen(u32) + len(u32) + bytecodeLen(u32)
 //                + [compressed buffer] + [raw bytecode]
@@ -87,6 +90,10 @@ static uint64_t g_helper2Addr   = 0;
 // Each mode's block/staging is mapped ONCE and reused. Never re-mmap an
 // occupied MAP_FIXED region (that corrupted memory and crashed on reinject).
 static bool g_layoutMapped[2] = { false, false };
+// Block and staging are tracked separately so a partial MAP_FIXED failure can
+// roll back only the region that succeeded; g_layoutMapped is the combined flag.
+static bool g_blockMapped[2] = { false, false };
+static bool g_stageMapped[2] = { false, false };
 // The original `call 0xF39B40` rel32 is invariant under ASLR (both the call
 // and its target slide together). Hardcode it so a stale hook from a previous
 // failed unload can never be mistaken for the original bytes.
@@ -262,8 +269,14 @@ static bool g_unlockHookApplied = false;
 static constexpr int kUnlockSites = 3;
 static uint8_t g_unlockOrig[kUnlockSites][3];
 static bool g_unlockSiteOK[kUnlockSites] = { false, false, false };
+// applyUnlockAllItems is called from both the game-thread callsite detour and
+// the pad thread (console.cpp); the read-original/write-patch sequence must be
+// serialized. Deliberately separate from g_substMutex - the detour already
+// holds g_substMutex when it calls in here, so reusing it would self-deadlock.
+static std::mutex g_unlockMutex;
 
 void applyUnlockAllItems(bool enable) {
+    std::lock_guard<std::mutex> lock(g_unlockMutex);
     static const uint64_t sites[kUnlockSites] = { 0x89D010ULL, 0x89ED00ULL, 0x89EF70ULL };
     uint8_t patch[3] = { 0xB0, 0x01, 0xC3 }; // mov al,1; ret
 
@@ -300,7 +313,10 @@ void applyUnlockAllItems(bool enable) {
     dbgPrint("[IW7] item-unlock hook %s", enable ? "ON" : "OFF");
 }
 
-bool unlockAllItemsActive() { return g_unlockHookApplied; }
+bool unlockAllItemsActive() {
+    std::lock_guard<std::mutex> lock(g_unlockMutex);
+    return g_unlockHookApplied;
+}
 
 static bool applyExtraPatches() {
     computeHudJmps();
@@ -367,6 +383,9 @@ static bool readable(uint64_t addr) {
 }
 
 static void loadOffsets() {
+    // The pad thread reloads these while the detached discover thread may be
+    // snapshotting them; publish every write under the same lock.
+    std::lock_guard<std::mutex> lock(g_offsetsMutex);
     char path[256];
     snprintf(path, sizeof(path), "/data/DeadOps/iw7/iw7_offsets.ini");
     char val[128];
@@ -376,15 +395,23 @@ static void loadOffsets() {
     auto u32 = [&](const char* key, uint32_t& dst) {
         if (readConfigValue(path, key, val, sizeof(val)) && val[0]) dst = (uint32_t)strtoull(val, nullptr, 0);
     };
+    // These three are used as divisors / strides / type tags. strtoull returns
+    // 0 for missing or non-numeric values, which would divide by zero in the
+    // consumers, so reject 0 and keep the compiled-in default.
+    auto u32nz = [&](const char* key, uint32_t& dst) {
+        if (!readConfigValue(path, key, val, sizeof(val)) || !val[0]) return;
+        uint64_t v = strtoull(val, nullptr, 0);
+        if (v != 0 && v <= 0xFFFFFFFFULL) dst = (uint32_t)v;
+    };
     u64("hook_addr", g_hookAddr);
     u64("zone_start", g_zoneStart);
     u64("zone_end", g_zoneEnd);
     u64("staging_addr", g_stagingAddr);
     u64("hash_table", g_hashTable);
     u64("entry_array", g_entryArray);
-    u32("bucket_count", g_bucketCount);
-    u32("entry_size", g_entrySize);
-    u32("asset_type", g_assetType);
+    u32nz("bucket_count", g_bucketCount);
+    u32nz("entry_size", g_entrySize);
+    u32nz("asset_type", g_assetType);
     u32("buf_ptr_offset", g_bufPtrOffset);
     u32("code_ptr_offset", g_codePtrOffset);
     u32("buf_size_offset", g_bufSizeOffset);
@@ -446,6 +473,8 @@ static bool resolveSlide() {
 // Walk the hash bucket chain for `hash` and return the matching asset pointer.
 static bool findAssetByHash(uint32_t hash, uint64_t* outAsset, uint32_t* outIndex) {
     if (!outAsset || !hash) return false;
+    // Defensive: loadOffsets() rejects 0, but never divide by a bad stride.
+    if (!g_bucketCount || !g_entrySize || !g_assetType) return false;
     uint32_t bucket = hash % g_bucketCount;
     uint32_t idx = 0;
     if (!readBytes(&idx, g_hashTable + g_slide + bucket * 4, sizeof(idx))) return false;
@@ -512,23 +541,45 @@ static bool scanForHashTable(uint64_t* out) {
     return found;
 }
 
-int discover() {
+// Self-contained copy of the offsets the detached scan needs. The pad thread
+// can rewrite the globals at any time; scanning from a snapshot keeps the
+// divisor, stride and base consistent for the whole pass.
+struct DiscoverSnapshot {
+    uint64_t hashTable, entryArray;
+    uint32_t bucketCount, entrySize, assetType;
+    int64_t slide;
+};
+
+static constexpr uint32_t kDiscoverMaxBuckets = 0x100000u;  // cap corrupt bucket_count
+static constexpr uint32_t kDiscoverMaxVisited = 200000u;     // cap entries walked
+static constexpr uint32_t kDiscoverYieldEvery = 256u;        // buckets between yields
+
+static int discoverImpl(DiscoverSnapshot s) {
+    // A zero divisor/stride is invalid even after loadOffsets() validation.
+    if (!s.bucketCount || !s.entrySize || !s.assetType) return 0;
+    const uint32_t bucketLimit = s.bucketCount < kDiscoverMaxBuckets
+                                     ? s.bucketCount : kDiscoverMaxBuckets;
+
     uint64_t scanned = 0;
     uint32_t probe = 0;
-    uint32_t probeBucket = 0x02BBF492u % g_bucketCount;
-    bool configOK = readBytes(&probe, g_hashTable + g_slide + probeBucket * 4, sizeof(probe)) && probe != 0;
+    uint32_t probeBucket = 0x02BBF492u % s.bucketCount;
+    bool configOK = readBytes(&probe, s.hashTable + s.slide + probeBucket * 4,
+                              sizeof(probe)) && probe != 0;
     if (!configOK && scanForHashTable(&scanned)) {
         dbgPrint("[IW7] using scanned hash table 0x%llX (config had 0x%llX)",
-                 (unsigned long long)scanned, (unsigned long long)(g_hashTable + g_slide));
-        g_hashTable = scanned - g_slide;
+                 (unsigned long long)scanned, (unsigned long long)(s.hashTable + s.slide));
+        s.hashTable = scanned - s.slide;
         uint64_t relEntry = scanned - 0x206388ULL;
         dbgPrint("[IW7] derived entry array 0x%llX (config had 0x%llX)",
-                 (unsigned long long)relEntry, (unsigned long long)(g_entryArray + g_slide));
-        g_entryArray = relEntry - g_slide;
+                 (unsigned long long)relEntry, (unsigned long long)(s.entryArray + s.slide));
+        s.entryArray = relEntry - s.slide;
+        // Publish the discovered table for subsequent injections.
+        { std::lock_guard<std::mutex> lock(g_offsetsMutex);
+          g_hashTable = s.hashTable; g_entryArray = s.entryArray; }
     }
-    dbgPrint("[IW7] discover: hashTable=0x%llX entryArray=0x%llX buckets=%d",
-             (unsigned long long)(g_hashTable + g_slide),
-             (unsigned long long)(g_entryArray + g_slide), g_bucketCount);
+    dbgPrint("[IW7] discover: hashTable=0x%llX entryArray=0x%llX buckets=%u",
+             (unsigned long long)(s.hashTable + s.slide),
+             (unsigned long long)(s.entryArray + s.slide), bucketLimit);
 
     // Precache scripts are tiny stubs: comp=16, raw=8, code=3. Scan the whole
     // asset table and report every such script with its real numeric name and
@@ -537,19 +588,21 @@ int discover() {
     int found = 0;
     uint32_t visited = 0;
     std::set<uint32_t> seenIdx;
-    for (uint32_t bucket = 0; bucket < g_bucketCount; ++bucket) {
+    for (uint32_t bucket = 0; bucket < bucketLimit; ++bucket) {
+        // Yield so this detached scan cannot starve the game threads.
+        if (bucket && (bucket % kDiscoverYieldEvery) == 0) sceKernelUsleep(200);
         uint32_t idx = 0;
-        readBytes(&idx, g_hashTable + g_slide + (uint64_t)bucket * 4, 4);
+        readBytes(&idx, s.hashTable + s.slide + (uint64_t)bucket * 4, 4);
         uint32_t steps = 0;
-        while (idx && steps < 256 && visited < 200000) {
+        while (idx && steps < 256 && visited < kDiscoverMaxVisited) {
             if (!seenIdx.insert(idx).second) break;
             ++visited; ++steps;
-            uint64_t entry = g_entryArray + g_slide + (uint64_t)idx * g_entrySize;
+            uint64_t entry = s.entryArray + s.slide + (uint64_t)idx * s.entrySize;
             uint64_t asset = 0; uint32_t next = 0; uint8_t type = 0;
             if (!readBytes(&asset, entry, 8)) break;
             if (!readBytes(&next, entry + 0x08, 4)) break;
             if (!readBytes(&type, entry + 0x11, 1)) break;
-            if (type == g_assetType && asset) {
+            if (type == s.assetType && asset) {
                 uint32_t comp = 0, raw = 0, code = 0; uint64_t namePtr = 0;
                 readBytes(&namePtr, asset + 0x00, 8);
                 readBytes(&comp, asset + 0x08, 4);
@@ -560,7 +613,7 @@ int discover() {
                     if (namePtr) readBytes(name, namePtr, sizeof(name) - 1);
                     name[sizeof(name) - 1] = 0;
                     uint32_t h = hashString(name);
-                    dbgPrint("[IW7-DISC] PRECACHE '%s' hash=0x%08X bucket=%d idx=%u asset=0x%llX "
+                    dbgPrint("[IW7-DISC] PRECACHE '%s' hash=0x%08X bucket=%u idx=%u asset=0x%llX "
                              "(comp=%u raw=%u code=%u)",
                              name, h, bucket, idx, (unsigned long long)asset, comp, raw, code);
                     ++found;
@@ -571,6 +624,15 @@ int discover() {
     }
     dbgPrint("[IW7] discover: scanned %u entries, %d precache(s) found", visited, found);
     return found;
+}
+
+int discover() {
+    DiscoverSnapshot s;
+    { std::lock_guard<std::mutex> lock(g_offsetsMutex);
+      s.hashTable = g_hashTable; s.entryArray = g_entryArray;
+      s.bucketCount = g_bucketCount; s.entrySize = g_entrySize;
+      s.assetType = g_assetType; s.slide = g_slide; }
+    return discoverImpl(s);
 }
 
 // Parse one inject.conf into g_scripts, tagging each entry with its mode.
@@ -705,8 +767,17 @@ bool detect(uintptr_t base, size_t size) {
 
 static void* discoverThread(void* arg) {
     (void)arg;
-    if (g_discoverDelay) sceKernelUsleep((uint64_t)g_discoverDelay * 1000);
-    discover();
+    // Snapshot every offset once at thread start under the lock the pad thread
+    // uses to rewrite them. The scan then runs entirely off this local copy.
+    DiscoverSnapshot s;
+    uint32_t delay;
+    { std::lock_guard<std::mutex> lock(g_offsetsMutex);
+      s.hashTable = g_hashTable; s.entryArray = g_entryArray;
+      s.bucketCount = g_bucketCount; s.entrySize = g_entrySize;
+      s.assetType = g_assetType; s.slide = g_slide;
+      delay = g_discoverDelay; }
+    if (delay) sceKernelUsleep((uint64_t)delay * 1000);
+    discoverImpl(s);
     return nullptr;
 }
 
@@ -726,7 +797,7 @@ bool init(uintptr_t base, size_t size) {
 
 void shutdown() {
     { std::lock_guard<std::mutex> lock(g_substMutex);
-      if (g_unlockHookApplied) applyUnlockAllItems(false); }
+      applyUnlockAllItems(false); }
     for (auto& a : g_applied) if (a.active) restoreByHash(a.hash);
     if (g_loaderStub) { detourDetach(&g_loaderDetour); g_loaderStub = nullptr; }
     if (g_loader2Stub) { detourDetach(&g_loader2Detour); g_loader2Stub = nullptr; }
@@ -795,7 +866,9 @@ extern "C" uint64_t iw7_callsite_h(uint64_t a1, uint64_t a2, uint64_t a3,
             // A precache lookup means a map is loading. Force the item-unlock
             // hook off so map load isn't disrupted. FOV is applied separately
             // by overlay.cpp via the menu-independent mapname dvar check.
-            if (g_unlockHookApplied) applyUnlockAllItems(false);
+            // Call unconditionally: the early-out inside makes this a no-op
+            // when already off, and avoids an unsynchronized read of the flag.
+            applyUnlockAllItems(false);
 
             // Log each distinct script once (no unload/reinject needed between
             // maps). A seen-list dedupes repeated lookups across all maps.
@@ -859,6 +932,34 @@ static bool installCallSiteHook() {
     return true;
 }
 
+// Pull the three gscbin lengths out of a validated buffer. Non-container
+// payloads are treated as one raw bytecode block, matching the old behaviour.
+static void parseGscbin(const char* mem, size_t data_size,
+                        uint32_t& compLen, uint32_t& bufLen, uint32_t& codeLen) {
+    compLen = bufLen = codeLen = 0;
+    if (data_size >= 16 && mem[0] == 'G' && mem[1] == 'S' && mem[2] == 'C') {
+        memcpy(&compLen, mem + 4, 4);
+        memcpy(&bufLen,  mem + 8, 4);
+        memcpy(&codeLen, mem + 12, 4);
+    } else {
+        compLen = bufLen = codeLen = (uint32_t)data_size;
+    }
+}
+
+// All length checks that can fail before any game state is touched. Used both
+// by injectByHash and by apply() so apply() can validate a replacement file
+// before it restores the currently active injection.
+static bool lengthsValid(size_t data_size, uint32_t compLen, uint32_t codeLen,
+                         const ModeLayout& L) {
+    const uint64_t h1 = (0x180ULL + compLen + 15) & ~15ULL;
+    const uint64_t h2 = h1 + 0x100;
+    const uint64_t cOff = h2 + 0x100;
+    return !(data_size < 16 ||
+             16 + (uint64_t)compLen + (uint64_t)codeLen > data_size ||
+             codeLen == 0 || codeLen > L.stagingSize || compLen > 0x10000 ||
+             cOff + (uint64_t)codeLen > L.blockSize);
+}
+
 bool injectByHash(uint32_t hash, const void* data, size_t data_size) {
     if (!isReady() || !hash || !data || data_size == 0 || data_size > kMaxScriptSize) return false;
 
@@ -880,13 +981,7 @@ bool injectByHash(uint32_t hash, const void* data, size_t data_size) {
 
     // gscbin container: "GSC\0" + compressedLen + len + bytecodeLen
     uint32_t compLen = 0, bufLen = 0, codeLen = 0;
-    if (data_size >= 16 && mem[0] == 'G' && mem[1] == 'S' && mem[2] == 'C') {
-        memcpy(&compLen, mem + 4, 4);
-        memcpy(&bufLen,  mem + 8, 4);
-        memcpy(&codeLen, mem + 12, 4);
-    } else {
-        compLen = bufLen = codeLen = (uint32_t)data_size;
-    }
+    parseGscbin(mem, data_size, compLen, bufLen, codeLen);
     int mode = 0;
     { std::lock_guard<std::mutex> lock(g_substMutex); mode = g_activeMode; }
     ModeLayout& L = g_modeLayout[mode];
@@ -895,9 +990,7 @@ bool injectByHash(uint32_t hash, const void* data, size_t data_size) {
     const uint64_t h1 = (0x180ULL + compLen + 15) & ~15ULL;
     const uint64_t h2 = h1 + 0x100;
     const uint64_t cOff = h2 + 0x100;
-    if (data_size < 16 || 16 + (uint64_t)compLen + (uint64_t)codeLen > data_size ||
-        codeLen == 0 || codeLen > L.stagingSize || compLen > 0x10000 ||
-        cOff + (uint64_t)codeLen > L.blockSize) {
+    if (!lengthsValid(data_size, compLen, codeLen, L)) {
         dbgPrint("[IW7] bad lengths comp=%u buf=%u code=%u mode=%d", compLen, bufLen, codeLen, mode);
         free(mem); return false;
     }
@@ -907,25 +1000,39 @@ bool injectByHash(uint32_t hash, const void* data, size_t data_size) {
     const uint64_t BLOCK = L.blockAddr;        // fake header + code + buffers
     const uint64_t STAGE = L.stagingAddr;      // staged bytecode (32-bit-safe)
     if (!g_layoutMapped[mode]) {
-        void* blk = nullptr;
-        int r = sceKernelMmap((void*)BLOCK, L.blockSize,
-                              PROT_READ | PROT_WRITE | PROT_EXEC,
-                              0x1000 | 0x2 | 0x10, -1, 0, &blk);
-        if (r < 0 || blk != (void*)BLOCK) {
-            errPrint("[IW7] block mmap FAILED res=%d got=0x%llX", r,
-                     (unsigned long long)(uintptr_t)blk);
-            free(mem); return false;
+        // Track each region independently. If BLOCK maps but STAGE fails, the
+        // next inject must not MAP_FIXED over the still-occupied BLOCK range.
+        if (!g_blockMapped[mode]) {
+            void* blk = nullptr;
+            int r = sceKernelMmap((void*)BLOCK, L.blockSize,
+                                  PROT_READ | PROT_WRITE | PROT_EXEC,
+                                  0x1000 | 0x2 | 0x10, -1, 0, &blk);
+            if (r < 0 || blk != (void*)BLOCK) {
+                errPrint("[IW7] block mmap FAILED res=%d got=0x%llX", r,
+                         (unsigned long long)(uintptr_t)blk);
+                free(mem); return false;
+            }
+            g_blockMapped[mode] = true;
         }
-        void* stg = nullptr;
-        r = sceKernelMmap((void*)STAGE, L.stagingSize,
-                          PROT_READ | PROT_WRITE | PROT_EXEC,
-                          0x1000 | 0x2 | 0x10, -1, 0, &stg);
-        if (r < 0 || stg != (void*)STAGE) {
-            errPrint("[IW7] staging mmap FAILED res=%d got=0x%llX", r,
-                     (unsigned long long)(uintptr_t)stg);
-            free(mem); return false;
+        if (!g_stageMapped[mode]) {
+            void* stg = nullptr;
+            int r = sceKernelMmap((void*)STAGE, L.stagingSize,
+                                  PROT_READ | PROT_WRITE | PROT_EXEC,
+                                  0x1000 | 0x2 | 0x10, -1, 0, &stg);
+            if (r < 0 || stg != (void*)STAGE) {
+                errPrint("[IW7] staging mmap FAILED res=%d got=0x%llX", r,
+                         (unsigned long long)(uintptr_t)stg);
+                // Roll back whichever region this attempt succeeded in mapping.
+                if (g_blockMapped[mode]) {
+                    sceKernelMunmap((void*)BLOCK, L.blockSize);
+                    g_blockMapped[mode] = false;
+                }
+                free(mem); return false;
+            }
+            g_stageMapped[mode] = true;
         }
-        g_layoutMapped[mode] = true;
+        // Combined flag only when both halves are live.
+        g_layoutMapped[mode] = g_blockMapped[mode] && g_stageMapped[mode];
         dbgPrint("[IW7] mode %d layout mapped: block=0x%llX stage=0x%llX",
                  mode, (unsigned long long)BLOCK, (unsigned long long)STAGE);
     }
@@ -1030,17 +1137,34 @@ bool apply(int index, char* out_status, size_t cap) {
     }
     const ConfigScript* s = &g_scripts[index];
     if (!s->hash) { if (out_status && cap) snprintf(out_status, cap, "hash=0"); return false; }
-    // Only one injection is active at a time; switch modes cleanly by restoring
-    // any current injection before setting up the new mode's block/staging.
-    for (auto& a : g_applied) if (a.active) restoreByHash(a.hash);
-    // Select ZM/MP block+staging layout for this script.
-    { std::lock_guard<std::mutex> lock(g_substMutex); g_activeMode = s->mode; }
+    if (s->mode != MODE_ZM && s->mode != MODE_MP) {
+        if (out_status && cap) snprintf(out_status, cap, "bad mode");
+        return false;
+    }
+
+    // Read and FULLY VALIDATE the replacement before touching live state.
+    // Restoring first meant a failed read left the user with nothing injected.
     size_t size = 0;
     char* data = readWholeFile(s->dataPath, &size, kMaxScriptSize);
     if (!data || !size) {
         if (out_status && cap) snprintf(out_status, cap, "read failed");
         free(data); return false;
     }
+    uint32_t compLen = 0, bufLen = 0, codeLen = 0;
+    parseGscbin(data, size, compLen, bufLen, codeLen);
+    ModeLayout layout;
+    { std::lock_guard<std::mutex> lock(g_offsetsMutex); layout = g_modeLayout[s->mode]; }
+    if (!lengthsValid(size, compLen, codeLen, layout)) {
+        if (out_status && cap) snprintf(out_status, cap, "bad data");
+        free(data); return false;
+    }
+
+    // Committed step: only now switch away from the current injection.
+    // Only one injection is active at a time; restore any current one before
+    // setting up the new mode's block/staging.
+    for (auto& a : g_applied) if (a.active) restoreByHash(a.hash);
+    // Select ZM/MP block+staging layout for this script.
+    { std::lock_guard<std::mutex> lock(g_substMutex); g_activeMode = s->mode; }
     bool ok = injectByHash(s->hash, data, size);
     free(data);
     if (out_status && cap) snprintf(out_status, cap, ok ? "injected 0x%X" : "failed", s->hash);

@@ -6,6 +6,14 @@
 
 namespace menu {
 
+// Initialises the menu/message mutexes once. MUST be called before any detour
+// is installed (the DB hook can reach isPathActive() from a loader thread).
+void initLock();
+
+// Stops the pad hook and marks the menu as shutting down. Call before draining
+// in-flight hooks; shutdown() then destroys the mutexes once the drain is done.
+void beginShutdown();
+
 void init();
 void shutdown();
 

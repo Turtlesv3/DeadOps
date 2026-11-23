@@ -7,7 +7,8 @@
 
 namespace fov {
 
-static uint64_t g_dvar = 0;      // resolved address of the cg_fov dvar struct
+static std::atomic<uint64_t> g_dvar{0};      // resolved address of the cg_fov dvar struct
+static std::atomic<bool> g_resolving{false};
 static uint64_t g_base = 0;      // game base, stored for lazy retries
 static int g_attempts = 0;       // resolution attempts
 static std::atomic<bool> g_locked{false};    // enforce our FOV every frame
@@ -37,8 +38,11 @@ static uint64_t findCgFovString(uint64_t base) {
         if ((info.protection & 1) == 0) continue; // must be readable
 
         uint8_t buf[0x4000];
-        for (uint64_t a = s; a < e; a += sizeof(buf)) {
+        uint64_t scanned = 0;
+        constexpr uint64_t kMaxScan = 0x10000000ULL;
+        for (uint64_t a = s; a < e && scanned < kMaxScan; a += sizeof(buf)) {
             uint32_t chunk = (uint32_t)(((e - a) < sizeof(buf)) ? (e - a) : sizeof(buf));
+            scanned += chunk;
             if (gh_read(buf, a, chunk) < 0) continue;
             for (uint32_t i = 0; i + 7 <= chunk; ++i) {
                 if (buf[i] == 'c' && buf[i+1] == 'g' && buf[i+2] == '_' &&
@@ -65,8 +69,11 @@ static uint64_t findDvarByName(uint64_t nameAddr) {
         if (e < g_base || s > g_base + 0x14000000ULL) continue;
 
         uint8_t buf[0x4000];
-        for (uint64_t a = s; a + 8 <= e; a += sizeof(buf)) {
+        uint64_t scanned = 0;
+        constexpr uint64_t kMaxScan = 0x10000000ULL;
+        for (uint64_t a = s; a + 8 <= e && scanned < kMaxScan; a += sizeof(buf)) {
             uint32_t chunk = (uint32_t)(((e - a) < sizeof(buf)) ? (e - a) : sizeof(buf));
+            scanned += chunk;
             if (gh_read(buf, a, chunk) < 0) continue;
             for (uint32_t i = 0; i + 8 <= chunk; i += 8) {
                 uint64_t cand = *(uint64_t*)(buf + i);
@@ -84,21 +91,22 @@ static uint64_t findDvarByName(uint64_t nameAddr) {
 // Apply the configured FOV the moment the dvar becomes available.
 static void applyDesired() {
     float desired = g_desired.load();
-    if (!g_dvar || desired <= 0.0f) return;
+    const uint64_t dvar = g_dvar.load();
+    if (!dvar || desired <= 0.0f) return;
     if (g_desiredLock.load()) {
         g_lockValue.store(desired);
         g_locked.store(true);
     }
-    gh_write(&desired, g_dvar + DVAR_VALUE_OFFSET, 4);
+    gh_write(&desired, dvar + DVAR_VALUE_OFFSET, 4);
 }
 
 // Resolve the dvar. Retries are cheap after the first success because we stop
 // once g_dvar is set. Call repeatedly during startup until available().
 static void resolve() {
-    if (g_dvar || !g_base) return;
+    if (g_dvar.load() || !g_base) return;
     uint64_t name = findCgFovString(g_base);
     if (!name) return;
-    g_dvar = findDvarByName(name);
+    g_dvar.store(findDvarByName(name));
     applyDesired(); // apply the saved FOV as soon as the dvar exists
 }
 
@@ -112,34 +120,48 @@ void configure(float value, bool lockFov) {
 
 bool init(uint64_t gameBase) {
     g_base = gameBase;
-    g_dvar = 0;
+    g_dvar.store(0);
     g_attempts = 0;
     if (!gameBase) return false;
     resolve();
-    return g_dvar != 0;
+    return g_dvar.load() != 0;
 }
 
-// Called periodically (e.g. from the overlay) to pick up dvars registered
-// after our plugin starts.
+static void* resolveThread(void*) {
+    resolve();
+    g_resolving.store(false);
+    return nullptr;
+}
+
+// Called from the render thread. The full memory scan must not run there, so
+// resolve on a worker and publish the result through the atomic dvar address.
 void retry() {
-    if (g_dvar || !g_base) return;
+    if (g_dvar.load() || !g_base || g_resolving.load()) return;
     if (g_attempts > 60) return; // stop after ~1 minute of attempts
     ++g_attempts;
-    resolve();
+    if (g_resolving.exchange(true)) return;
+    ScePthread t;
+    if (scePthreadCreate(&t, nullptr, resolveThread, nullptr, "FOV Resolve") != 0) {
+        g_resolving.store(false);
+        return;
+    }
+    scePthreadDetach(t);
 }
 
 float get() {
-    if (!g_dvar) return 80.0f;
+    const uint64_t dvar = g_dvar.load();
+    if (!dvar) return 80.0f;
     float v = 80.0f;
-    if (gh_read(&v, g_dvar + DVAR_VALUE_OFFSET, 4) < 0) return 80.0f;
+    if (gh_read(&v, dvar + DVAR_VALUE_OFFSET, 4) < 0) return 80.0f;
     return v;
 }
 
 bool set(float value) {
-    if (!g_dvar) return false;
+    const uint64_t dvar = g_dvar.load();
+    if (!dvar) return false;
     if (value < 40.0f) value = 40.0f;
     if (value > 130.0f) value = 130.0f;
-    return gh_write(&value, g_dvar + DVAR_VALUE_OFFSET, 4) == 0;
+    return gh_write(&value, dvar + DVAR_VALUE_OFFSET, 4) == 0;
 }
 
 void lock(float value) {
@@ -155,18 +177,19 @@ void lock(float value) {
 // Re-apply the locked value each frame. Only writes when the live value has
 // drifted, so normal frames cost a single 4-byte read.
 void enforce() {
-    if (!g_locked.load() || !g_dvar) return;
+    const uint64_t dvar = g_dvar.load();
+    if (!g_locked.load() || !dvar) return;
     float current = 80.0f;
     float locked = g_lockValue.load();
-    if (gh_read(&current, g_dvar + DVAR_VALUE_OFFSET, 4) == 0 &&
+    if (gh_read(&current, dvar + DVAR_VALUE_OFFSET, 4) == 0 &&
         current == locked)
         return;
-    gh_write(&locked, g_dvar + DVAR_VALUE_OFFSET, 4);
+    gh_write(&locked, dvar + DVAR_VALUE_OFFSET, 4);
 }
 
 bool isLocked() { return g_locked.load(); }
 void unlock() { g_locked.store(false); g_desiredLock.store(false); }
 
-bool available() { return g_dvar != 0; }
+bool available() { return g_dvar.load() != 0; }
 
 } // namespace fov

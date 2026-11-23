@@ -12,7 +12,28 @@
 #include "ini.h"
 #include <sys/dmem.h>
 
+#include <atomic>
+
 declareDetour(DB_FindXAssetHeader)
+
+// Shutdown coordination. g_inFlightHooks counts entries into the DB and pad
+// hooks so stop_thread can drain them before destroying mutexes/caches.
+// Declared extern in menu.cpp (the pad hook lives there).
+std::atomic<bool> g_shuttingDown{false};
+std::atomic<int> g_inFlightHooks{0};
+
+class InFlightGuard {
+public:
+    InFlightGuard() { g_inFlightHooks.fetch_add(1, std::memory_order_acq_rel); }
+    ~InFlightGuard() { g_inFlightHooks.fetch_sub(1, std::memory_order_acq_rel); }
+    InFlightGuard(const InFlightGuard&) = delete;
+    InFlightGuard& operator=(const InFlightGuard&) = delete;
+};
+
+// Full-memory GSC scanner: joinable, single-instance, cancellable.
+static ScePthread g_dumpThread{};
+static std::atomic<bool> g_dumpRunning{false};
+static std::atomic<bool> g_dumpCancel{false};
 
 #define MAX_SCRIPT_SIZE (16 * 1024 * 1024)
 
@@ -452,16 +473,17 @@ static void* dumpAllGscThread(void*) {
     uint8_t* buf = (uint8_t*)malloc(0x100000);
     if (!buf) return nullptr;
 
-    while (sceKernelVirtualQuery(addr, SCE_KERNEL_VQ_FIND_NEXT, &info, sizeof(info)) >= 0) {
+    while (!g_dumpCancel.load(std::memory_order_acquire) &&
+           sceKernelVirtualQuery(addr, SCE_KERNEL_VQ_FIND_NEXT, &info, sizeof(info)) >= 0) {
         addr = (void*)((uint64_t)info.end + 1);
         uint64_t s = (uint64_t)info.start, e = (uint64_t)info.end;
         if (e <= s || !(info.protection & 1)) continue;
         if (e - s > 0x40000000ULL) e = s + 0x40000000ULL; // cap 1 GB per map
 
-        for (uint64_t a = s; a + 8 <= e;) {
+        for (uint64_t a = s; a + 8 <= e && !g_dumpCancel.load(std::memory_order_acquire);) {
             uint32_t chunk = (uint32_t)(((e - a) < 0x100000ULL) ? (e - a) : 0x100000ULL);
             if (gh_read(buf, a, chunk) != 0) { a += chunk; continue; }
-            for (uint32_t i = 0; i + 8 <= chunk; ++i) {
+            for (uint32_t i = 0; i + 8 <= chunk && !g_dumpCancel.load(std::memory_order_acquire); ++i) {
                 if (memcmp(buf + i, kGscMagic, 8)) continue;
                 uint64_t hit = a + i;
                 bool dup = false;
@@ -509,24 +531,42 @@ static void* dumpAllGscThread(void*) {
         }
     }
     free(buf);
-    dbgPrint("[dump] memory scan complete: found=%d dumped=%d", found, dumped);
+    // g_dumpRunning stays true until stop_thread joins this thread.
+    dbgPrint("[dump] memory scan %s: found=%d dumped=%d",
+             g_dumpCancel.load(std::memory_order_acquire) ? "cancelled" : "complete",
+             found, dumped);
     return nullptr;
 }
 
 void dumpAllGscMemory() {
-    ScePthread t;
-    if (scePthreadCreate(&t, nullptr, dumpAllGscThread, nullptr, "GSC Dump") < 0) {
-        dbgPrint("[dump] thread create FAILED");
+    // Single instance only: a second call while a scan is live is ignored
+    // instead of spawning a concurrent full-memory scan.
+    bool expected = false;
+    if (!g_dumpRunning.compare_exchange_strong(expected, true)) {
+        dbgPrint("[dump] scan already running, ignoring request");
         return;
     }
-    scePthreadDetach(t);
+
+    g_dumpCancel.store(false, std::memory_order_release);
+    if (scePthreadCreate(&g_dumpThread, nullptr, dumpAllGscThread, nullptr, "GSC Dump") < 0) {
+        dbgPrint("[dump] thread create FAILED");
+        g_dumpRunning.store(false, std::memory_order_release);
+        return;
+    }
+    // Joinable on purpose — stop_thread cancels and joins before teardown.
 }
 
 void* DB_FindXAssetHeader_h(int type, const char* asset, bool errorIfMissing, int waitTime) {
     (void)errorIfMissing;
     (void)waitTime;
 
+    InFlightGuard inFlight;
     void* original = DB_FindXAssetHeader_s(type, asset, errorIfMissing, waitTime);
+
+    // During teardown the script cache and menu mutexes are about to be
+    // destroyed; return the game's own asset without touching our state.
+    if (g_shuttingDown.load(std::memory_order_acquire))
+        return original;
 
     // Capture the game's own asset before any of our overrides replace it.
     if (g_dumpGsc && isT6() && type == ASSET_SCRIPTPARSETREE_T6 && original)
@@ -568,6 +608,13 @@ void* start_thread(void*) {
     refreshDebugLogFlag(); // debug.txt enables verbose logging; off by default
 
     infoPrint("DeadOps - multi-game GSC injector + ImGui overlay");
+
+    // Reset in case the module is reloaded without a fresh static image.
+    g_shuttingDown.store(false, std::memory_order_release);
+
+    // Must happen before ANY detour is installed: the DB hook can reach
+    // menu::isPathActive() from a loader thread immediately after attach.
+    menu::initLock();
 
     detectAndNotifyGame();
 
@@ -647,6 +694,10 @@ void* start_thread(void*) {
 }
 
 static void freeScriptOverrides() {
+    // The DB hook normally guards this table with g_scriptLock; take it here
+    // too so teardown cannot race a hook that slipped past the drain.
+    scePthreadMutexLock(&g_scriptLock);
+
     // Only T5/T6 populate g_scriptOverrides (T7/T8 manage their own memory).
     for (int i = 0; i < g_scriptOverrideCount; ++i) {
         scriptOverride* entry = &g_scriptOverrides[i];
@@ -663,19 +714,44 @@ static void freeScriptOverrides() {
         entry->asset = nullptr;
     }
     g_scriptOverrideCount = 0;
+
+    scePthreadMutexUnlock(&g_scriptLock);
 }
 
 void* stop_thread(void*) {
+    // 1. Signal teardown and remove hooks so no NEW hook entries start.
+    g_shuttingDown.store(true, std::memory_order_release);
+    removeDetour(DB_FindXAssetHeader);
+    menu::beginShutdown(); // clears g_initialized and removes the pad detour
+
+    // 2. Drain hooks already in flight (bounded ~2 s so unload cannot hang).
+    for (int i = 0; i < 2000 && g_inFlightHooks.load(std::memory_order_acquire) != 0; ++i)
+        sceKernelUsleep(1000); // 1 ms x 2000 = ~2 s
+    if (g_inFlightHooks.load(std::memory_order_acquire) != 0)
+        dbgPrint("[shutdown] timed out draining in-flight hooks (%d left)",
+                 g_inFlightHooks.load(std::memory_order_acquire));
+
+    // 3. Cancel and join the full-memory GSC scanner before freeing anything.
+    g_dumpCancel.store(true, std::memory_order_release);
+    if (g_dumpRunning.load(std::memory_order_acquire)) {
+        scePthreadJoin(g_dumpThread, nullptr);
+        g_dumpRunning.store(false, std::memory_order_release);
+    }
+
+    // 4. Hooks are drained: safe to tear down dependent subsystems.
     overlay::shutdown();
-    menu::shutdown();
     console::shutdown();
     dlcunlock::shutdown();
-    removeDetour(DB_FindXAssetHeader);
     t7_spt::shutdown();
     t8::shutdown();
     t9::shutdown();
     iw7::shutdown();
+
+    // 5. Free the script cache under its lock, then destroy the locks.
     freeScriptOverrides();
+    scePthreadMutexDestroy(&g_scriptLock);
+    menu::shutdown(); // destroys g_menuLock + g_messageLock
+
     GSC_CompileShutdown();
 
     return nullptr;

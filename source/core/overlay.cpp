@@ -10,6 +10,8 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cmath>
+#include <mutex>
 
 #define OVL_LOG(fmt, ...) logPrint("[overlay] ", fmt, ##__VA_ARGS__)
 
@@ -30,6 +32,9 @@ static int s_lastPlayerSel = -1; // auto-scroll: Players
 static int s_lastConfigSel = -1; // auto-scroll: Config
 static int s_lastToolSel = -1;   // auto-scroll: Tools
 static OverlayConfig g_cfg;  // active config (set in init)
+// Pad-thread writers and the render thread both touch g_cfg and the UI index
+// block. One mutex keeps the frame's view and config edits consistent.
+static std::mutex g_uiStateLock;
 static bool g_posDirty = false; // re-apply window position from config next frame
 static uint64_t s_repeatNext = 0; // hold-to-repeat timing (microseconds)
 // Locked FOV target, captured once at init from overlay.ini so that adjusting
@@ -303,6 +308,7 @@ void configOptionValue(int i, char* out, int cap) {
 }
 
 void configOptionAdjust(int i, int d) {
+    std::lock_guard<std::mutex> lock(g_uiStateLock);
     switch (i) {
         case CFG_FONT:
             g_cfg.fontSize -= d * 1.0f;
@@ -587,7 +593,8 @@ void handlePadInput(uint32_t buttons, uint32_t prev, int touchNum) {
             OpenBind nb;
             nb.buttons = g_captureMask;
             nb.touches = (uint8_t)(g_captureTouches > 2 ? 2 : g_captureTouches);
-            g_cfg.openBind = nb;
+            { std::lock_guard<std::mutex> lock(g_uiStateLock);
+              g_cfg.openBind = nb; }
             g_captureBind = false; g_capturing = false;
             char bs[64]; bindToString(nb, bs, sizeof(bs));
             char m[96]; snprintf(m, sizeof(m), "Open bind set to %s (save with CROSS)", bs);
@@ -787,25 +794,34 @@ OverlayConfig overlayLoadConfig() {
     // /data/DeadOps/overlay.ini: key=value lines.
     const char* ini = "/data/DeadOps/overlay.ini";
     char v[64];
+    // A hand-edited ini must not be able to wedge ImGui layout: clamp every
+    // numeric field through the same ranges the Config tab uses.
+    auto cf = [](float x, float lo, float hi) -> float {
+        if (!std::isfinite(x)) return lo;
+        return x < lo ? lo : (x > hi ? hi : x);
+    };
+    auto ci = [](int x, int lo, int hi) -> int {
+        return x < lo ? lo : (x > hi ? hi : x);
+    };
     if (readConfigValue(ini, "enabled", v, sizeof(v)))     c.enabled = !(v[0] == '0');
-    if (readConfigValue(ini, "pos_x", v, sizeof(v)))       c.posX = (float)atof(v);
-    if (readConfigValue(ini, "pos_y", v, sizeof(v)))       c.posY = (float)atof(v);
-    if (readConfigValue(ini, "width", v, sizeof(v)))       c.width = (float)atof(v);
-    if (readConfigValue(ini, "height", v, sizeof(v)))      c.height = (float)atof(v);
-    if (readConfigValue(ini, "font_size", v, sizeof(v)))   c.fontSize = (float)atof(v);
-    if (readConfigValue(ini, "font_face", v, sizeof(v)))   c.fontFace = atoi(v);
-    if (readConfigValue(ini, "opacity", v, sizeof(v)))     c.opacity = (float)atof(v);
-    if (readConfigValue(ini, "accent_hue", v, sizeof(v)))  c.accentHue = atoi(v);
+    if (readConfigValue(ini, "pos_x", v, sizeof(v)))       c.posX = cf((float)atof(v), 0.0f, 1800.0f);
+    if (readConfigValue(ini, "pos_y", v, sizeof(v)))       c.posY = cf((float)atof(v), 0.0f, 900.0f);
+    if (readConfigValue(ini, "width", v, sizeof(v)))       c.width = cf((float)atof(v), 420.0f, 1600.0f);
+    if (readConfigValue(ini, "height", v, sizeof(v)))      c.height = cf((float)atof(v), 380.0f, 1200.0f);
+    if (readConfigValue(ini, "font_size", v, sizeof(v)))   c.fontSize = cf((float)atof(v), 12.0f, 40.0f);
+    if (readConfigValue(ini, "font_face", v, sizeof(v)))   c.fontFace = ci(atoi(v), 0, 8);
+    if (readConfigValue(ini, "opacity", v, sizeof(v)))     c.opacity = cf((float)atof(v), 0.2f, 1.0f);
+    if (readConfigValue(ini, "accent_hue", v, sizeof(v)))  c.accentHue = ci(atoi(v), 0, 359);
     if (readConfigValue(ini, "rainbow", v, sizeof(v)))     c.rainbow = !(v[0] == '0');
-    if (readConfigValue(ini, "repeat_delay_ms", v, sizeof(v))) c.repeatDelayMs = atoi(v);
-    if (readConfigValue(ini, "repeat_rate_ms", v, sizeof(v)))  c.repeatRateMs = atoi(v);
+    if (readConfigValue(ini, "repeat_delay_ms", v, sizeof(v))) c.repeatDelayMs = ci(atoi(v), 50, 1000);
+    if (readConfigValue(ini, "repeat_rate_ms", v, sizeof(v)))  c.repeatRateMs = ci(atoi(v), 20, 400);
     if (readConfigValue(ini, "fov", v, sizeof(v))) {
-        c.fov = atoi(v);
+        c.fov = ci(atoi(v), 40, 130);
         g_fovFromConfig = true; // restore saved FOV at init
     }
     if (readConfigValue(ini, "fov_lock", v, sizeof(v))) c.fovLock = !(v[0] == '0');
-    if (readConfigValue(ini, "t7_delay_ms", v, sizeof(v))) c.t7DelayMs = atoi(v);
-    if (readConfigValue(ini, "t9_delay_ms", v, sizeof(v))) c.t9DelayMs = atoi(v);
+    if (readConfigValue(ini, "t7_delay_ms", v, sizeof(v))) c.t7DelayMs = ci(atoi(v), 0, 60000);
+    if (readConfigValue(ini, "t9_delay_ms", v, sizeof(v))) c.t9DelayMs = ci(atoi(v), 0, 60000);
     if (readConfigValue(ini, "t9_render", v, sizeof(v)))  c.t9Render = !(v[0] == '0');
     if (readConfigValue(ini, "allow_analog", v, sizeof(v))) c.allowAnalog = !(v[0] == '0');
     if (readConfigValue(ini, "cbuf_rva", v, sizeof(v))) {
@@ -835,9 +851,14 @@ static void renderCallback(int flipIndex) {
     // Dedup: if multiple flip hooks fire for the same buffer in one frame, only
     // draw once. The flip index cycles 0..N so identical consecutive indexes
     // mean the same physical frame -> skip the duplicate.
-    if (flipIndex == g_lastFlip.load())
+    // Compare-and-swap: several flip hooks can fire for the same buffer on
+    // different threads. A plain load-then-store lets both draw the frame.
+    int expected = g_lastFlip.load();
+    if (expected == flipIndex ||
+        !g_lastFlip.compare_exchange_strong(expected, flipIndex))
         return;
-    g_lastFlip.store(flipIndex);
+
+    std::lock_guard<std::mutex> uiLock(g_uiStateLock);
 
     // While the menu is hidden there is nothing to draw. Skip the whole frame
     // (no begin/submit) so the overlay does no GPU work until it is opened.
@@ -1344,7 +1365,8 @@ static void* init_thread(void*) {
 }
 
 void init(const OverlayConfig& cfg) {
-    g_cfg = cfg;
+    { std::lock_guard<std::mutex> lock(g_uiStateLock);
+      g_cfg = cfg; }
     // Capture the lock target from overlay.ini (e.g. 110) once at startup.
     g_lockFovTarget = cfg.fov;
     // Restore a saved FOV once at startup (only if the ini actually had fov=).
@@ -1375,6 +1397,7 @@ void shutdown() {
 void toggle() {
     if (!g_active.load()) return;
     g_wantVisible = !g_wantVisible.load();
+    std::lock_guard<std::mutex> lock(g_uiStateLock);
     g_cfg.enabled = g_wantVisible.load();
 }
 

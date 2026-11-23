@@ -17,7 +17,7 @@ static char g_msg[128] = "Cbuf not available";
 
 // Guards g_msg plus the shared player snapshot (g_players / g_playerCount).
 // The pad thread writes these, the render thread reads them.
-static std::mutex g_consoleMutex;
+static std::recursive_mutex g_consoleMutex;
 
 // Caller must already hold g_consoleMutex.
 static void setMessageUnlocked(const char* fmt, ...) {
@@ -31,7 +31,7 @@ static void setMessage(const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
     {
-        std::lock_guard<std::mutex> lock(g_consoleMutex);
+        std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
         vsnprintf(g_msg, sizeof(g_msg), fmt, args);
     }
     va_end(args);
@@ -83,7 +83,7 @@ static bool iw7ExecUnlocked(const char* cmd) {
 }
 
 bool console::iw7Exec(const char* cmd) {
-    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
     return iw7ExecUnlocked(cmd);
 }
 
@@ -495,7 +495,7 @@ static int refreshPlayersIW7Unlocked() {
 }
 
 int console::refreshPlayers() {
-    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
     g_playerCount = 0;
     if (!g_gameBase) return 0;
 
@@ -523,17 +523,17 @@ int console::refreshPlayers() {
 }
 
 int console::playerCount() {
-    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
     return g_playerCount;
 }
 
 const console::PlayerInfo* console::player(int i) {
-    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
     return playerUnlocked(i);
 }
 
 bool console::playerCopy(int i, PlayerInfo& out) {
-    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
     const PlayerInfo* p = playerUnlocked(i);
     if (!p) return false;
     out = *p;
@@ -583,7 +583,7 @@ static bool iw7PlayerActionUnlocked(const console::PlayerInfo* p, int action) {
 }
 
 bool console::playerGiveAllPerks(int i) {
-    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
     const PlayerInfo* p = playerUnlocked(i);
     if (!p) return false;
     if (isIw7()) return iw7PlayerActionUnlocked(p, 1);
@@ -604,7 +604,7 @@ bool console::playerAction(int i, int action) {
         // Resolve under the lock and use the unlocked helper; the T6 branches
         // below call public functions that take the lock themselves, so this
         // branch must not still be holding it.
-        std::lock_guard<std::mutex> lock(g_consoleMutex);
+        std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
         return iw7PlayerActionUnlocked(playerUnlocked(i), action);
     }
     if (action == 1) return playerGiveAllPerks(i);
@@ -613,7 +613,7 @@ bool console::playerAction(int i, int action) {
 }
 
 bool console::playerKick(int i) {
-    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
     const PlayerInfo* p = playerUnlocked(i);
     if (!p) return false;
     if (isIw7()) return iw7PlayerActionUnlocked(p, 2);
@@ -709,9 +709,13 @@ bool console::forceStartZombies() {
         g_forceAllReady = false;
         g_skipCountdown = false;
         g_forcePartyMode = false;
-        if (g_partyStruct && g_savedCountdown) {
+        // The party struct can be freed/reallocated on map change. Only
+        // restore while the live pointer still matches the one we patched.
+        uint64_t liveParty = *(uint64_t*)((unsigned long long)(g_gameBase + kPartyStructPtrRva));
+        if (liveParty == g_partyStruct && liveParty > 0x100000ULL &&
+            liveParty < 0x90000000ULL && g_savedCountdown) {
             uint32_t* deadline = reinterpret_cast<uint32_t*>(
-                (unsigned long long)(g_partyStruct + kCountdownDeadlineOff));
+                (unsigned long long)(liveParty + kCountdownDeadlineOff));
             *deadline = g_savedCountdown;
         }
         if (g_savedPartyFlags) {
@@ -799,6 +803,6 @@ void console::tick() {
 }
 
 void console::lastMessage(char* out, int cap) {
-    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
     if (out && cap > 0) { strncpy(out, g_msg, cap - 1); out[cap - 1] = '\0'; }
 }
