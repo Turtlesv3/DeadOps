@@ -17,6 +17,8 @@ ORBIS_Release/
 *.sprx
 *.elf
 *.a
+# Prebuilt libraries the project links against are required for a fresh clone.
+!source/vendor/lib/*.a
 *.tlog
 *.lastbuildstate
 *.FileListAbsolute.txt

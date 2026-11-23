@@ -67,6 +67,32 @@
     <ClInclude Include="games\t8\t8_xasset.h" />
     <ClInclude Include="games\t9\t9_xasset.h" />
     <ClInclude Include="games\iw7\iw7_spt.h" />
+    <!-- Bundled compiler headers (included transitively; listed for IDE visibility) -->
+    <ClInclude Include="compiler\stdinc.hpp" />
+    <ClInclude Include="compiler\gsc_compile.hpp" />
+    <ClInclude Include="compiler\t6\assembler.hpp" />
+    <ClInclude Include="compiler\t6\compiler.hpp" />
+    <ClInclude Include="compiler\t6\context.hpp" />
+    <ClInclude Include="compiler\t6\decompiler.hpp" />
+    <ClInclude Include="compiler\t6\disassembler.hpp" />
+    <ClInclude Include="compiler\t6\lexer.hpp" />
+    <ClInclude Include="compiler\t6\parser.hpp" />
+    <ClInclude Include="compiler\t6\resolver.hpp" />
+    <ClInclude Include="compiler\t6\t6.hpp" />
+    <ClInclude Include="compiler\t6\misc\arc.hpp" />
+    <ClInclude Include="compiler\t6\misc\block.hpp" />
+    <ClInclude Include="compiler\t6\misc\location.hpp" />
+    <ClInclude Include="compiler\t6\misc\nodetree.hpp" />
+    <ClInclude Include="compiler\t6\misc\types.hpp" />
+    <ClInclude Include="compiler\t6\misc\interfaces\assembler.hpp" />
+    <ClInclude Include="compiler\t6\misc\interfaces\compiler.hpp" />
+    <ClInclude Include="compiler\t6\misc\interfaces\context.hpp" />
+    <ClInclude Include="compiler\t6\misc\interfaces\decompiler.hpp" />
+    <ClInclude Include="compiler\t6\misc\interfaces\disassembler.hpp" />
+    <ClInclude Include="compiler\t6\misc\interfaces\exception.hpp" />
+    <ClInclude Include="compiler\utils\reader.hpp" />
+    <ClInclude Include="compiler\utils\string.hpp" />
+    <ClInclude Include="compiler\utils\writer.hpp" />
   </ItemGroup>
   <!-- PSSL shaders compiled to .sb and embedded as _binary_* symbols at link -->
   <ItemGroup>

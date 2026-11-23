@@ -143,4 +143,6 @@ Only **pre-compiled** T7 GSC files are supported.
 - **flatz** — ELF downgrade script
 
 ## License
-[MIT](LICENSE)
+
+[MIT](LICENSE) covers DeadOps' original code. Bundled third-party components
+keep their own licenses and are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

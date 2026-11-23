@@ -1,3 +1,10 @@
+This license covers the original DeadOps source code only.
+
+Bundled third-party components (the T6 compiler backend, ImGui, fmt, MinHook,
+HDE64, and others) are distributed under their own licenses. Their notices and
+license terms are collected in THIRD_PARTY_NOTICES.md, which is part of this
+project. Nothing here overrides or relicenses those components.
+
 MIT License
 
 Copyright (c) 2026 ItsJokerZz
