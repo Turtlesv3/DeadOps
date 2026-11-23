@@ -1,6 +1,0 @@
-# MP injection layout. Copy to /data/DeadOps/iw7/mp/iw7_offsets.ini
-# Staging is 64 KB for the larger MP menu; block/staging differ from Zombies.
-block_addr=0x28000
-block_size=0x20000
-staging_addr=0x1A1AFE8000
-staging_size=0x10000

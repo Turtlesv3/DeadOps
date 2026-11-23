@@ -76,7 +76,7 @@ To re-open the menu after hiding it: **L1 + TRIANGLE**. All other actions work o
 On T5/T6, the menu scans `.gsc`/`.csc`/`.gscc` files in the current game folder; the built-in T6 compiler handles uncompiled source.
 
 ### Overlay config
-Copy `config/overlay.ini.example` to `/data/DeadOps/overlay.ini` to customize:
+Create `/data/DeadOps/overlay.ini` to customize (all keys optional):
 - `enabled` — 0 disables the overlay (log menu still works)
 - `pos_x` / `pos_y` — window position
 - `font_size` — font size in pixels
@@ -104,14 +104,14 @@ If your region uses a different title ID, add the prefix to `detectGameByTitleId
 
 ## T8 / Black Ops 4 notes
 - T8 uses the **ScriptParseTree XAsset pool** approach (`source/games/t8/t8_xasset.cpp`). It finds the pool, matches scripts by their **64-bit name hash**, and swaps the buffer pointer via privileged `proc_rw` (FORCE_W).
-- Config: `/data/DeadOps/t8/t8_offsets.ini` (see `config/t8_offsets.ini.example`). Set `pool_offset` for your BO4 version (default `0x4A501C0`), and list scripts with `name`, `hash` (or `index`), and `file.data`.
+- Config: `/data/DeadOps/t8/t8_offsets.ini`. Set `pool_offset` for your BO4 version (default `0x4A501C0`), and list scripts with `name`, `hash` (or `index`), and `file.data`.
 - BO4 offsets are **version-specific and unverified** — you'll need the correct `pool_offset` and target name hashes for your executable (XAsset/opcode dump tools can list hash→name pairs).
 - Only **pre-compiled** `.gscc` files are supported.
 
 ## T9 / Black Ops Cold War notes (CUSA15010)
 - T9 uses the same **ScriptParseTree XAsset pool** approach as T8 (`source/games/t9/t9_xasset.cpp`): runtime pool resolution (config `pool_offset` or a sigscan for `g_assetPools` -> pool index 68) + FNV-1a 63-bit name-hash matching + GoldHEN `proc_rw` buffer swap.
 - Compiled menus are **`.gscc`** files (T9 retail VM 0x38). Per-mode folders mirror IW7/t7: drop `.gscc` files in `/data/DeadOps/t9/zm/` and `/data/DeadOps/t9/mp/` — they're auto-listed in the menu.
-- Config: `/data/DeadOps/t9/t9_offsets.ini` (see `config/t9_offsets.ini.example`). Set `zm_hook_hash` / `mp_hook_hash` to the FNV-1a 63 hash of a stock hook script (e.g. `scripts\zm_common\load.gsc` for ZM), or use an explicit `hash`/`index` block.
+- Config: `/data/DeadOps/t9/t9_offsets.ini`. Set `zm_hook_hash` / `mp_hook_hash` to the FNV-1a 63 hash of a stock hook script (e.g. `scripts\zm_common\load.gsc` for ZM), or use an explicit `hash`/`index` block.
 - Recommended hook points (from community T9 tools): ZM `scripts\zm_common\load.gsc`, MP `scripts\mp_common\bb.gsc`, Frontend `scripts\core_common\load_shared.gsc`.
 - **Offsets/hashes are version-specific and unverified on console** — you may need the correct `pool_offset` and target hash for CUSA15010 v1.27/1.41. Only pre-compiled `.gscc` menus are supported (no on-console T9 compiler).
 
@@ -132,7 +132,7 @@ name=Options Menu
 file.data=/data/DeadOps/t7/menu_options.gscc
 ```
 
-Use the on-screen ImGui menu (see the "On-screen ImGui menu" section above): navigate with UP/DOWN, **R3** to inject, **CROSS** to toggle, **SQUARE** to unload. See `config/inject.conf.example` in the repo.
+Use the on-screen ImGui menu (see the "On-screen ImGui menu" section above): navigate with UP/DOWN, **R3** to inject, **CROSS** to toggle, **SQUARE** to unload.
 
 Only **pre-compiled** T7 GSC files are supported.
 

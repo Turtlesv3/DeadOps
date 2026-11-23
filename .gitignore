@@ -32,10 +32,10 @@ log.txt
 diag.txt
 debug.txt
 
-# Consoleside backups and personal config
+# Local-only: console backups, personal config, working notes
 backups/
-/config/*.ini
-/config/*.conf
+config/
+docs/
 
 # OS cruft
 Thumbs.db
