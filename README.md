@@ -14,9 +14,9 @@ Open `source/DeadOps.sln` with the ORBIS SDK installed. No paths are baked in:
 
 - Set `SCE_ORBIS_SDK_DIR` to your SDK root, or set the MSBuild property `OrbisSdkRoot` in a local user property sheet. The build stops with a clear message if neither is set.
 - `source/compiler/build.sh` also reads `SCE_ORBIS_SDK_DIR`.
-- Upload after build is opt-in: set `DEADOPS_PS4_HOST` (optionally `DEADOPS_PS4_HOST2`, `DEADOPS_PS4_FTP_PORT`) to enable the post-build FTP step.
+- Auto-upload is configured locally: copy `source/tools/upload_local.conf.example` to `upload_local.conf` in the same folder and set your console address. That file is gitignored, so your console details never enter the repo. `DEADOPS_PS4_HOST`, `DEADOPS_PS4_HOST2` and `DEADOPS_PS4_FTP_PORT` override it. Without either, the build simply skips the upload.
 
-The post-build step always signs the PRX into `DeadOps.sprx`; only the upload is conditional.
+The post-build step always signs the PRX into `DeadOps.sprx`; the upload runs automatically when a console is configured.
 
 ---
 

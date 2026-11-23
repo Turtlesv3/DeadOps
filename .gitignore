@@ -37,6 +37,7 @@ debug.txt
 # Local-only: console backups and working notes
 backups/
 docs/
+source/tools/upload_local.conf
 
 # OS cruft
 Thumbs.db

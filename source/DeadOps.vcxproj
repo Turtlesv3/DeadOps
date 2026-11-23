@@ -171,8 +171,8 @@
     <PostBuildEvent>
       <Command>:: Sign the built PRX as a fake-signed SPRX for modern firmware (no 4.500 downgrade; GNM requires 12.x)
 python.exe "$(ProjectDir)tools\make_fself.py" "$(TargetDir)$(TargetName).prx" "$(TargetDir)$(TargetName).sprx" --fw-version 0x12000000
-:: FTP is opt-in: set DeadOpsAutoUpload=1 in a user property sheet to enable.
-if '$(DeadOpsAutoUpload)' == '1' call "$(ProjectDir)tools\upload_sprx.bat" "$(TargetDir)$(TargetName).sprx"
+:: Upload uses tools/upload_local.conf (gitignored); skips cleanly if absent.
+call "$(ProjectDir)tools\upload_sprx.bat" "$(TargetDir)$(TargetName).sprx"
 :: Don't fail the build if the console is offline (FTP unavailable).
 exit /b 0</Command>
     </PostBuildEvent>
@@ -197,8 +197,8 @@ exit /b 0</Command>
     <PostBuildEvent>
       <Command>:: Sign the built PRX as a fake-signed SPRX for modern firmware (no 4.500 downgrade; GNM requires 12.x)
 python.exe "$(ProjectDir)tools\make_fself.py" "$(TargetDir)$(TargetName).prx" "$(TargetDir)$(TargetName).sprx" --fw-version 0x12000000
-:: FTP is opt-in: set DeadOpsAutoUpload=1 in a user property sheet to enable.
-if '$(DeadOpsAutoUpload)' == '1' call "$(ProjectDir)tools\upload_sprx.bat" "$(TargetDir)$(TargetName).sprx"
+:: Upload uses tools/upload_local.conf (gitignored); skips cleanly if absent.
+call "$(ProjectDir)tools\upload_sprx.bat" "$(TargetDir)$(TargetName).sprx"
 :: Don't fail the build if the console is offline (FTP unavailable).
 exit /b 0</Command>
     </PostBuildEvent>
