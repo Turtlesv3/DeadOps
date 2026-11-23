@@ -1,0 +1,28 @@
+# DeadOps T7 config (BO3 1.33)
+# Copy to /data/DeadOps/t7/inject.conf
+#
+# T7 injection is mode-independent (SP/ZM/MP all use the same ScriptParseTree
+# slot), so ONE folder serves all modes. Paths are relative to /data/DeadOps/t7.
+#
+# Each menu = one compiled .gsc/.gscc file:
+#   name      = display name in the in-game menu
+#   file.data = compiled GSC file on disk
+#
+# Optional: override the ScriptParseTree slot address if the hardcoded
+# 0x547EEF0 is wrong for your BO3 build (e.g. a modded/update build):
+#   slot=0x547EEF0
+# The configured slot is tried first and is trusted without the name check.
+# Restart the game after changing it.
+
+# Open the in-game menu combos:
+#   L1 + LEFT/RIGHT = select, L1 + R3 = inject, L1 + SQUARE = unload
+#   L1 + TRIANGLE = slot status, L1 + OPTIONS = toggle input
+
+name=Main Menu
+file.data=/data/DeadOps/t7/menu_main.gscc
+
+name=Options Menu
+file.data=/data/DeadOps/t7/menu_options.gscc
+
+name=Zombies Menu
+file.data=/data/DeadOps/t7/menu_zm.gscc

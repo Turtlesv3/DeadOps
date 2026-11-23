@@ -1,0 +1,6 @@
+# ZM injection layout. Copy to /data/DeadOps/iw7/zm/iw7_offsets.ini
+# Fake-header block and staged-bytecode addresses/sizes for Zombies.
+block_addr=0x8000
+block_size=0x20000
+staging_addr=0x1A1AFD8000
+staging_size=0x10000

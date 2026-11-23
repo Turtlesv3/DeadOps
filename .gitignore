@@ -32,9 +32,8 @@ log.txt
 diag.txt
 debug.txt
 
-# Local-only: console backups, personal config, working notes
+# Local-only: console backups and working notes
 backups/
-config/
 docs/
 
 # OS cruft
