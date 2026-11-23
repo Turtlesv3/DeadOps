@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="12.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|ORBIS">
@@ -11,10 +11,27 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="detour.cpp" />
-    <ClCompile Include="hde64.c" />
-    <ClCompile Include="main.cpp" />
-    <ClCompile Include="utilities.cpp" />
+    <!-- Core (shared) -->
+    <ClCompile Include="core\main.cpp" />
+    <ClCompile Include="core\menu.cpp" />
+    <ClCompile Include="core\overlay.cpp" />
+    <ClCompile Include="core\utilities.cpp" />
+    <ClCompile Include="core\ini.cpp" />
+    <!-- Detour engine (game-agnostic) -->
+    <ClCompile Include="detour\detour.cpp" />
+    <ClCompile Include="detour\hde64.c" />
+    <!-- Platform: GoldHEN RPC -->
+    <ClCompile Include="platform\goldhen.cpp" />
+    <!-- Per-game injection methods -->
+    <ClCompile Include="games\t6\fov.cpp" />
+    <ClCompile Include="games\t6\dlc_unlock.cpp" />
+    <ClCompile Include="games\t6\console.cpp" />
+    <ClCompile Include="games\t7\t7_spt.cpp" />
+    <ClCompile Include="games\t8\t8_xasset.cpp" />
+    <ClCompile Include="games\t9\t9_xasset.cpp" />
+    <ClCompile Include="games\iw7\iw7_spt.cpp" />
+    <!-- Compiled here (not from liborbisrender.a) so our create() diagnostic hooks apply -->
+    <ClCompile Include="vendor\liborbisrender\source\renderer\render_context.cpp" />
     <ClCompile Include="compiler\gsc_compile.cpp" />
     <ClCompile Include="compiler\t6\assembler.cpp" />
     <ClCompile Include="compiler\t6\compiler.cpp" />
@@ -29,12 +46,38 @@
     <ClCompile Include="compiler\utils\writer.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="definitions.hpp" />
-    <ClInclude Include="detour.hpp" />
-    <ClInclude Include="hde64.h" />
-    <ClInclude Include="headers.hpp" />
-    <ClInclude Include="Table64.h" />
-    <ClInclude Include="utilities.hpp" />
+    <!-- Core (shared) -->
+    <ClInclude Include="core\definitions.hpp" />
+    <ClInclude Include="core\headers.hpp" />
+    <ClInclude Include="core\menu.hpp" />
+    <ClInclude Include="core\overlay.hpp" />
+    <ClInclude Include="core\utilities.hpp" />
+    <ClInclude Include="core\ini.h" />
+    <!-- Detour engine -->
+    <ClInclude Include="detour\detour.hpp" />
+    <ClInclude Include="detour\hde64.h" />
+    <ClInclude Include="detour\Table64.h" />
+    <!-- Platform -->
+    <ClInclude Include="platform\goldhen.h" />
+    <!-- Per-game -->
+    <ClInclude Include="games\t6\fov.hpp" />
+    <ClInclude Include="games\t6\dlc_unlock.hpp" />
+    <ClInclude Include="games\t6\console.hpp" />
+    <ClInclude Include="games\t7\t7_spt.h" />
+    <ClInclude Include="games\t8\t8_xasset.h" />
+    <ClInclude Include="games\t9\t9_xasset.h" />
+    <ClInclude Include="games\iw7\iw7_spt.h" />
+  </ItemGroup>
+  <!-- PSSL shaders compiled to .sb and embedded as _binary_* symbols at link -->
+  <ItemGroup>
+    <WavePsslc Include="vendor\liborbisrender\source\renderer\imgui\shaders\imgui_vv.pssl">
+      <Embed Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">true</Embed>
+      <Embed Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'">true</Embed>
+    </WavePsslc>
+    <WavePsslc Include="vendor\liborbisrender\source\renderer\imgui\shaders\imgui_p.pssl">
+      <Embed Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">true</Embed>
+      <Embed Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'">true</Embed>
+    </WavePsslc>
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCTargetsPath Condition="'$(VCTargetsPath12)' != '' and '$(VSVersion)' == '' and '$(VisualStudioVersion)' == ''">$(VCTargetsPath12)</VCTargetsPath>
@@ -81,31 +124,25 @@
       <GenerateDebugInformation>false</GenerateDebugInformation>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <CppExceptions>true</CppExceptions>
+      <RuntimeTypeInfo>true</RuntimeTypeInfo>
       <OptimizationLevel>Levelz</OptimizationLevel>
       <CppLanguageStd>Cpp20</CppLanguageStd>
-      <AdditionalIncludeDirectories>$(ProjectDir)compiler;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <!-- The vendored GSC backend needs RTTI (typeid/dynamic_cast in the AST).
-           This toolset defaults it off and exposes no property for it, and with
-           RTTI off the AST node type also stops being constructible. -->
-      <AdditionalOptions>-frtti %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(ProjectDir)core;$(ProjectDir)detour;$(ProjectDir)platform;$(ProjectDir)games\t6;$(ProjectDir)games\t7;$(ProjectDir)games\t8;$(ProjectDir)games\t9;$(ProjectDir)games\iw7;$(ProjectDir)compiler;$(ProjectDir)vendor\liborbisrender\include;$(ProjectDir)vendor\liborbisrender;$(ProjectDir)vendor\liborbisutil\include;$(ProjectDir)vendor\liborbisutil;$(ProjectDir)vendor\minhook;$(ProjectDir)vendor\stub\Include;$(ProjectDir)vendor\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>-frtti -Wall -Wextra %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>libc_stub_weak.a;libkernel_stub_weak.a;%(AdditionalDependencies)</AdditionalDependencies>
-    </Link>
-    <Link>
-      <AdditionalLibraryDirectories>C:\Program Files (x86)\SCE\ORBIS SDKs\4.500\target\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>liborbisrender.a;liborbisutil.a;libMinhook.a;fmtlib.a;libSceGnm.a;libSceGnmx.a;libSceGpuAddress.a;libSceGnf.a;libSceShaderBinary.a;libScePngDec_stub_weak.a;libSceJpegDec_stub_weak.a;libSceVideoOut_stub_weak.a;libSceGnmDriver_stub_weak.a;libScePad_stub_weak.a;libSceUserService_stub_weak.a;libSceAudioOut_stub_weak.a;libSceAudioIn_stub_weak.a;libSceHttp_stub_weak.a;libSceNet_stub_weak.a;libSceSysmodule_stub_weak.a;libSceAppContent_stub_weak.a;libSceRtc_stub_weak.a;libSceImeDialog_stub_weak.a;libSceSsl_stub_weak.a;libSceVoice_stub_weak.a;libSceNpWebApi_stub_weak.a;libSceNpAuth_stub_weak.a;libSceNpManager_stub_weak.a;libSceGameLiveStreaming_stub_weak.a;libSceDbg_stub_weak.a;libSceDbgVideoOut_stub_weak.a;libScePm4Dump.a;libkernel_gen_stub_weak.a;libkernel_sys_gen_stub_weak.a;libmdbg_syscore_gen_stub_weak.a;libmonosgen_gen_stub_weak.a;libSceAppInstUtil_gen_stub_weak.a;libSceAppMessaging_gen_stub_weak.a;libSceDipsw_gen_stub_weak.a;libSceHidControl_gen_stub_weak.a;libSceLibcInternal_gen_stub_weak.a;libSceLncUtil_gen_stub_weak.a;libSceNet_gen_stub_weak.a;libSceRegMgr_gen_stub_weak.a;libSceRtc_gen_stub_weak.a;libSceShellCoreUtil_gen_stub_weak.a;libSceShellUIUtil_gen_stub_weak.a;libSceSysCore_gen_stub_weak.a;libSceSysmodule_gen_stub_weak.a;libSceSystemService_gen_stub_weak.a;libSceSystemStateMgr_gen_stub_weak.a;libSceSysUtil_gen_stub_weak.a;libSceUserService_gen_stub_weak.a;libc_stub_weak.a;libkernel_stub_weak.a;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(ProjectDir)vendor\lib;C:\Program Files (x86)\SCE\ORBIS SDKs\12.000\target\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <Addressing>NonAslr</Addressing>
       <InfoStripping>StripSymsAndDebug</InfoStripping>
     </Link>
     <PostBuildEvent>
-      <Command>:: Run the downgrade script: Read from build dir, write temp to project root
-python.exe "$(ProjectDir)downgrade_elf.py" --verbose --sdk-version 04.500.000 "$(TargetDir)$(TargetName).prx" "$(ProjectDir)$(TargetName).prx.down"
-:: Run the fself tool: Read temp from project root, save final .sprx to build dir
-python.exe "$(ProjectDir)make_fself.py" "$(ProjectDir)$(TargetName).prx.down" "$(TargetDir)$(TargetName).sprx" --fw-version 0x04050000
-:: Cleanup: Remove the original .prx from build dir and the temp file from project root
-del "$(TargetDir)$(TargetName).prx"
-del "$(ProjectDir)$(TargetName).prx.down"
-:: FTP the built .sprx to the console
-curl -T "$(TargetDir)$(TargetName).sprx" --user "anonymous:" --ftp-create-dirs --disable-epsv --silent --show-error "ftp://10.0.0.164:2121/data/DeadOps/"</Command>
+      <Command>:: Sign the built PRX as a fake-signed SPRX for modern firmware (no 4.500 downgrade; GNM requires 12.x)
+python.exe "$(ProjectDir)tools\make_fself.py" "$(TargetDir)$(TargetName).prx" "$(TargetDir)$(TargetName).sprx" --fw-version 0x12000000
+:: FTP is opt-in: set DeadOpsAutoUpload=1 in a user property sheet to enable.
+if '$(DeadOpsAutoUpload)' == '1' call "$(ProjectDir)tools\upload_sprx.bat" "$(TargetDir)$(TargetName).sprx"
+:: Don't fail the build if the console is offline (FTP unavailable).
+exit /b 0</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'">
@@ -114,34 +151,30 @@ curl -T "$(TargetDir)$(TargetName).sprx" --user "anonymous:" --ftp-create-dirs -
       <OptimizationLevel>Levelz</OptimizationLevel>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <CppExceptions>true</CppExceptions>
+      <RuntimeTypeInfo>true</RuntimeTypeInfo>
       <CppLanguageStd>Cpp20</CppLanguageStd>
-      <AdditionalIncludeDirectories>$(ProjectDir)compiler;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <!-- The vendored GSC backend needs RTTI (typeid/dynamic_cast in the AST).
-           This toolset defaults it off and exposes no property for it, and with
-           RTTI off the AST node type also stops being constructible. -->
-      <AdditionalOptions>-frtti %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(ProjectDir)core;$(ProjectDir)detour;$(ProjectDir)platform;$(ProjectDir)games\t6;$(ProjectDir)games\t7;$(ProjectDir)games\t8;$(ProjectDir)games\t9;$(ProjectDir)games\iw7;$(ProjectDir)compiler;$(ProjectDir)vendor\liborbisrender\include;$(ProjectDir)vendor\liborbisrender;$(ProjectDir)vendor\liborbisutil\include;$(ProjectDir)vendor\liborbisutil;$(ProjectDir)vendor\minhook;$(ProjectDir)vendor\stub\Include;$(ProjectDir)vendor\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>-frtti -Wall -Wextra %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>libc_stub_weak.a;libkernel_stub_weak.a;%(AdditionalDependencies)</AdditionalDependencies>
-    </Link>
-    <Link>
-      <AdditionalLibraryDirectories>C:\Program Files (x86)\SCE\ORBIS SDKs\4.500\target\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>liborbisrender.a;liborbisutil.a;libMinhook.a;fmtlib.a;libSceGnm.a;libSceGnmx.a;libSceGpuAddress.a;libSceGnf.a;libSceShaderBinary.a;libScePngDec_stub_weak.a;libSceJpegDec_stub_weak.a;libSceVideoOut_stub_weak.a;libSceGnmDriver_stub_weak.a;libScePad_stub_weak.a;libSceUserService_stub_weak.a;libSceAudioOut_stub_weak.a;libSceAudioIn_stub_weak.a;libSceHttp_stub_weak.a;libSceNet_stub_weak.a;libSceSysmodule_stub_weak.a;libSceAppContent_stub_weak.a;libSceRtc_stub_weak.a;libSceImeDialog_stub_weak.a;libSceSsl_stub_weak.a;libSceVoice_stub_weak.a;libSceNpWebApi_stub_weak.a;libSceNpAuth_stub_weak.a;libSceNpManager_stub_weak.a;libSceGameLiveStreaming_stub_weak.a;libSceDbg_stub_weak.a;libSceDbgVideoOut_stub_weak.a;libScePm4Dump.a;libkernel_gen_stub_weak.a;libkernel_sys_gen_stub_weak.a;libmdbg_syscore_gen_stub_weak.a;libmonosgen_gen_stub_weak.a;libSceAppInstUtil_gen_stub_weak.a;libSceAppMessaging_gen_stub_weak.a;libSceDipsw_gen_stub_weak.a;libSceHidControl_gen_stub_weak.a;libSceLibcInternal_gen_stub_weak.a;libSceLncUtil_gen_stub_weak.a;libSceNet_gen_stub_weak.a;libSceRegMgr_gen_stub_weak.a;libSceRtc_gen_stub_weak.a;libSceShellCoreUtil_gen_stub_weak.a;libSceShellUIUtil_gen_stub_weak.a;libSceSysCore_gen_stub_weak.a;libSceSysmodule_gen_stub_weak.a;libSceSystemService_gen_stub_weak.a;libSceSystemStateMgr_gen_stub_weak.a;libSceSysUtil_gen_stub_weak.a;libSceUserService_gen_stub_weak.a;libc_stub_weak.a;libkernel_stub_weak.a;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(ProjectDir)vendor\lib;C:\Program Files (x86)\SCE\ORBIS SDKs\12.000\target\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <Addressing>NonAslr</Addressing>
       <InfoStripping>StripSymsAndDebug</InfoStripping>
     </Link>
     <PostBuildEvent>
-      <Command>:: Run the downgrade script: Read from build dir, write temp to project root
-python.exe "$(ProjectDir)downgrade_elf.py" --verbose --sdk-version 04.500.000 "$(TargetDir)$(TargetName).prx" "$(ProjectDir)$(TargetName).prx.down"
-:: Run the fself tool: Read temp from project root, save final .sprx to build dir
-python.exe "$(ProjectDir)make_fself.py" "$(ProjectDir)$(TargetName).prx.down" "$(TargetDir)$(TargetName).sprx" --fw-version 0x04050000
-:: Cleanup: Remove the original .prx from build dir and the temp file from project root
-del "$(TargetDir)$(TargetName).prx"
-del "$(ProjectDir)$(TargetName).prx.down"
-:: FTP the built .sprx to the console
-curl -T "$(TargetDir)$(TargetName).sprx" --user "anonymous:" --ftp-create-dirs --disable-epsv --silent --show-error "ftp://10.0.0.164:2121/data/DeadOps/"</Command>
+      <Command>:: Sign the built PRX as a fake-signed SPRX for modern firmware (no 4.500 downgrade; GNM requires 12.x)
+python.exe "$(ProjectDir)tools\make_fself.py" "$(TargetDir)$(TargetName).prx" "$(TargetDir)$(TargetName).sprx" --fw-version 0x12000000
+:: FTP is opt-in: set DeadOpsAutoUpload=1 in a user property sheet to enable.
+if '$(DeadOpsAutoUpload)' == '1' call "$(ProjectDir)tools\upload_sprx.bat" "$(TargetDir)$(TargetName).sprx"
+:: Don't fail the build if the console is offline (FTP unavailable).
+exit /b 0</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <Import Condition="'$(ConfigurationType)' == 'Makefile' and Exists('$(VCTargetsPath)\Platforms\$(Platform)\SCE.Makefile.$(Platform).targets')" Project="$(VCTargetsPath)\Platforms\$(Platform)\SCE.Makefile.$(Platform).targets" />
+  <Import Project="$(VCTargetsPath)\BuildCustomizations\OrbisWavePsslc.props" Condition="Exists('$(VCTargetsPath)\BuildCustomizations\OrbisWavePsslc.props')" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <Import Project="$(VCTargetsPath)\BuildCustomizations\OrbisWavePsslc.targets" Condition="Exists('$(VCTargetsPath)\BuildCustomizations\OrbisWavePsslc.targets')" />
 </Project>

@@ -1,0 +1,10 @@
+# Legacy single-file config (fallback only).
+# Prefer the per-mode folders: /data/DeadOps/iw7/zm/ and /data/DeadOps/iw7/mp/.
+# Drop .gscbin files into those folders; they are detected automatically.
+#
+# hash= may be omitted: it is computed from target= automatically.
+name=Zombies Menu
+target=scripts/cp/maps/cp_zmb/cp_zmb_precache
+hash=0x02BBF492
+file.data=/data/DeadOps/iw7/zm/mag_menu.gscbin
+enabled=1

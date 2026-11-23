@@ -1,45 +1,76 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="12.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <Filter Include="source">
-      <UniqueIdentifier>{c2b958f1-1f92-40a6-9f91-dd4091e0480c}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="headers">
-      <UniqueIdentifier>{e1a99af0-6570-4d78-aa2b-8bfb759336df}</UniqueIdentifier>
-    </Filter>
+    <Filter Include="core"><UniqueIdentifier>{1A111111-1111-1111-1111-111111111111}</UniqueIdentifier></Filter>
+    <Filter Include="detour"><UniqueIdentifier>{3A333333-3333-3333-3333-333333333333}</UniqueIdentifier></Filter>
+    <Filter Include="platform"><UniqueIdentifier>{8A888888-8888-8888-8888-888888888888}</UniqueIdentifier></Filter>
+    <Filter Include="games"><UniqueIdentifier>{9A999999-9999-9999-9999-999999999999}</UniqueIdentifier></Filter>
+    <Filter Include="games\t6"><UniqueIdentifier>{A0AAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA}</UniqueIdentifier></Filter>
+    <Filter Include="games\t7"><UniqueIdentifier>{A1BBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB}</UniqueIdentifier></Filter>
+    <Filter Include="games\t8"><UniqueIdentifier>{A2CCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC}</UniqueIdentifier></Filter>
+    <Filter Include="games\t9"><UniqueIdentifier>{A2D9CCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC}</UniqueIdentifier></Filter>
+    <Filter Include="games\iw7"><UniqueIdentifier>{A3DDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD}</UniqueIdentifier></Filter>
+    <Filter Include="compiler"><UniqueIdentifier>{4A444444-4444-4444-4444-444444444444}</UniqueIdentifier></Filter>
+    <Filter Include="compiler\t6"><UniqueIdentifier>{5A555555-5555-5555-5555-555555555555}</UniqueIdentifier></Filter>
+    <Filter Include="compiler\utils"><UniqueIdentifier>{6A666666-6666-6666-6666-666666666666}</UniqueIdentifier></Filter>
+    <Filter Include="vendor"><UniqueIdentifier>{7A777777-7777-7777-7777-777777777777}</UniqueIdentifier></Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="main.cpp">
-      <Filter>source</Filter>
-    </ClCompile>
-    <ClCompile Include="utilities.cpp">
-      <Filter>source</Filter>
-    </ClCompile>
-    <ClCompile Include="detour.cpp">
-      <Filter>source</Filter>
-    </ClCompile>
-    <ClCompile Include="hde64.c">
-      <Filter>source</Filter>
-    </ClCompile>
+    <!-- Core (shared) -->
+    <ClCompile Include="core\main.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\menu.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\overlay.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\utilities.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\ini.cpp"><Filter>core</Filter></ClCompile>
+    <!-- Detour engine -->
+    <ClCompile Include="detour\detour.cpp"><Filter>detour</Filter></ClCompile>
+    <ClCompile Include="detour\hde64.c"><Filter>detour</Filter></ClCompile>
+    <!-- Platform -->
+    <ClCompile Include="platform\goldhen.cpp"><Filter>platform</Filter></ClCompile>
+    <!-- Per-game injection methods -->
+    <ClCompile Include="games\t6\fov.cpp"><Filter>games\t6</Filter></ClCompile>
+    <ClCompile Include="games\t6\dlc_unlock.cpp"><Filter>games\t6</Filter></ClCompile>
+    <ClCompile Include="games\t6\console.cpp"><Filter>games\t6</Filter></ClCompile>
+    <ClCompile Include="games\t7\t7_spt.cpp"><Filter>games\t7</Filter></ClCompile>
+    <ClCompile Include="games\t8\t8_xasset.cpp"><Filter>games\t8</Filter></ClCompile>
+    <ClCompile Include="games\t9\t9_xasset.cpp"><Filter>games\t9</Filter></ClCompile>
+    <ClCompile Include="games\iw7\iw7_spt.cpp"><Filter>games\iw7</Filter></ClCompile>
+    <!-- Compiler -->
+    <ClCompile Include="compiler\gsc_compile.cpp"><Filter>compiler</Filter></ClCompile>
+    <ClCompile Include="compiler\t6\assembler.cpp"><Filter>compiler\t6</Filter></ClCompile>
+    <ClCompile Include="compiler\t6\compiler.cpp"><Filter>compiler\t6</Filter></ClCompile>
+    <ClCompile Include="compiler\t6\context.cpp"><Filter>compiler\t6</Filter></ClCompile>
+    <ClCompile Include="compiler\t6\lexer.cpp"><Filter>compiler\t6</Filter></ClCompile>
+    <ClCompile Include="compiler\t6\parser.cpp"><Filter>compiler\t6</Filter></ClCompile>
+    <ClCompile Include="compiler\t6\resolver.cpp"><Filter>compiler\t6</Filter></ClCompile>
+    <ClCompile Include="compiler\t6\t6.cpp"><Filter>compiler\t6</Filter></ClCompile>
+    <ClCompile Include="compiler\t6\misc\nodetree.cpp"><Filter>compiler\t6</Filter></ClCompile>
+    <ClCompile Include="compiler\utils\reader.cpp"><Filter>compiler\utils</Filter></ClCompile>
+    <ClCompile Include="compiler\utils\string.cpp"><Filter>compiler\utils</Filter></ClCompile>
+    <ClCompile Include="compiler\utils\writer.cpp"><Filter>compiler\utils</Filter></ClCompile>
+    <ClCompile Include="vendor\liborbisrender\source\renderer\render_context.cpp"><Filter>vendor</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="utilities.hpp">
-      <Filter>headers</Filter>
-    </ClInclude>
-    <ClInclude Include="headers.hpp">
-      <Filter>headers</Filter>
-    </ClInclude>
-    <ClInclude Include="definitions.hpp">
-      <Filter>headers</Filter>
-    </ClInclude>
-    <ClInclude Include="detour.hpp">
-      <Filter>headers</Filter>
-    </ClInclude>
-    <ClInclude Include="Table64.h">
-      <Filter>headers</Filter>
-    </ClInclude>
-    <ClInclude Include="hde64.h">
-      <Filter>headers</Filter>
-    </ClInclude>
+    <!-- Core (shared) -->
+    <ClInclude Include="core\definitions.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\headers.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\menu.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\overlay.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\utilities.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\ini.h"><Filter>core</Filter></ClInclude>
+    <!-- Detour engine -->
+    <ClInclude Include="detour\detour.hpp"><Filter>detour</Filter></ClInclude>
+    <ClInclude Include="detour\hde64.h"><Filter>detour</Filter></ClInclude>
+    <ClInclude Include="detour\Table64.h"><Filter>detour</Filter></ClInclude>
+    <!-- Platform -->
+    <ClInclude Include="platform\goldhen.h"><Filter>platform</Filter></ClInclude>
+    <!-- Per-game -->
+    <ClInclude Include="games\t6\fov.hpp"><Filter>games\t6</Filter></ClInclude>
+    <ClInclude Include="games\t6\dlc_unlock.hpp"><Filter>games\t6</Filter></ClInclude>
+    <ClInclude Include="games\t6\console.hpp"><Filter>games\t6</Filter></ClInclude>
+    <ClInclude Include="games\t7\t7_spt.h"><Filter>games\t7</Filter></ClInclude>
+    <ClInclude Include="games\t8\t8_xasset.h"><Filter>games\t8</Filter></ClInclude>
+    <ClInclude Include="games\t9\t9_xasset.h"><Filter>games\t9</Filter></ClInclude>
+    <ClInclude Include="games\iw7\iw7_spt.h"><Filter>games\iw7</Filter></ClInclude>
   </ItemGroup>
 </Project>

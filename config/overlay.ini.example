@@ -1,0 +1,71 @@
+# DeadOps ImGui overlay configuration
+# Copy to /data/DeadOps/overlay.ini on the console. All keys are optional;
+# missing keys use the defaults shown below.
+
+# Start with the overlay visible (1) or hidden (0).
+# With 0 the renderer still loads, so the open bind below can bring the menu
+# up during gameplay. (Use the menu's Config -> Open bind to change the combo.)
+enabled=1
+
+# Combo that opens the menu from gameplay while it is hidden.
+# Buttons: L1 R1 L2 R2 L3 R3 OPTIONS TRIANGLE CIRCLE CROSS SQUARE UP DOWN LEFT RIGHT TOUCHPAD
+# Touch pad gestures: T1 = one finger on the touch pad, T2 = two fingers.
+# Combine freely:  T2          -> two fingers on touch pad
+#                  T1+L1       -> one finger + L1
+#                  T2+R1       -> two fingers + R1
+#                  L1+TRIANGLE -> default (buttons only)
+#                  TOUCHPAD    -> physical touch-pad click
+# Hex button mask also accepted, e.g. 0x1400.
+# Easiest: in the menu Config tab, select "Open bind" and press R3, then
+# release all buttons and perform your combo (buttons and/or touch pad).
+# CROSS alone cancels; CROSS after capture saves. Written back in readable form.
+open_bind=L1+TRIANGLE
+
+# Window position (top-left corner, pixels)
+pos_x=20
+pos_y=140
+
+# Window size (pixels)
+width=710
+height=580
+
+# Font size in pixels
+font_size=20
+
+# Window transparency: 0.20 (very see-through) - 1.00 (solid)
+opacity=0.96
+
+# Accent color hue in degrees 0-359 (0=red, 60=yellow, 120=green,
+# 155=mint/default, 180=cyan, 240=blue, 300=magenta). Applies live.
+accent_hue=155
+
+# Hold-to-repeat timing for D-pad (milliseconds)
+# repeat_delay_ms = wait before repeating; repeat_rate_ms = interval while held
+repeat_delay_ms=300
+repeat_rate_ms=80
+
+# Field of view (T6/BO2 only). 40-130, step 2. Written live to the cg_fov
+# dvar while the Config tab is open. If this key is present, the value is also
+# restored at game load. Remove the key to leave the game's FOV untouched.
+fov=80
+
+# FOV lock: when 1, DeadOps re-applies the value above every frame, so no other
+# mod menu or GSC script can change cg_fov — our value always wins. Set 0 to
+# let the game / other menus control FOV freely.
+fov_lock=1
+
+# Analog sticks inside the menu: when 1, left/right sticks (and L2/R2) still
+# control the game while the overlay is open; digital buttons are still used
+# for menu navigation. Set 0 to fully freeze movement while the menu is open.
+allow_analog=1
+
+# Cbuf_AddText offset from module base for the console Tools tab.
+# T6 ZM (BO2 1.11) = 0x368880 (auto-default when omitted). Other games: set the
+# correct RVA, or 0 to disable console commands. Requires restart to apply.
+# Custom commands go in /data/DeadOps/cmd.txt (one command per line, # comments).
+#cbuf_rva=0x368880
+
+# T7/BO3 startup delay before installing render hooks (milliseconds).
+# Increase if the game hangs on loading; decrease for faster menu.
+# Do NOT set too low or BO3 gets stuck loading.
+t7_delay_ms=8000

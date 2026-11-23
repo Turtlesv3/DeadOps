@@ -1,0 +1,42 @@
+# Visual Studio / IDE
+.vs/
+*.sdf
+*.suo
+*.user
+*.VC.db
+*.opendb
+ipch/
+
+# Build outputs
+ORBIS_Debug/
+ORBIS_Release/
+*.o
+*.obj
+*.prx
+*.prx.down
+*.sprx
+*.elf
+*.a
+*.tlog
+*.lastbuildstate
+*.FileListAbsolute.txt
+
+# Python / compiler intermediates
+__pycache__/
+*.pyc
+obj/
+*.log
+
+# Runtime artifacts
+log.txt
+diag.txt
+debug.txt
+
+# Consoleside backups and personal config
+backups/
+/config/*.ini
+/config/*.conf
+
+# OS cruft
+Thumbs.db
+.DS_Store

@@ -21,7 +21,6 @@ auto compiler::output_raw() -> std::vector<std::uint8_t>
     output_ = std::make_unique<utils::writer>();
 
     output_->write_string("// T6 GSC ASSEMBLY\n");
-    output_->write_string("// Compiled by https://github.com/xensik/gsc-tool\n");
 
     for (const auto& func : assembly_->functions)
     {

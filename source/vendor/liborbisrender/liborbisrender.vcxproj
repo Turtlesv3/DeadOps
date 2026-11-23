@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|ORBIS">
+      <Configuration>Debug</Configuration>
+      <Platform>ORBIS</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ORBIS">
+      <Configuration>Release</Configuration>
+      <Platform>ORBIS</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{3eef5564-2ba6-46f7-956d-1ea2404d8ca7}</ProjectGuid>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup Condition="'$(DebuggerFlavor)'=='ORBISDebugger'" Label="OverrideDebuggerDefaults">
+    <!--LocalDebuggerCommand>$(TargetPath)</LocalDebuggerCommand-->
+    <!--LocalDebuggerCommandArguments></LocalDebuggerCommandArguments-->
+    <!--LocalDebuggerTarget></LocalDebuggerTarget-->
+    <!--LocalDebuggerWorkingDirectory>$(ProjectDir)</LocalDebuggerWorkingDirectory-->
+    <!--LocalRunCommandLine></LocalRunCommandLine-->
+  </PropertyGroup>
+  <ImportGroup Label="ExtensionSettings">
+    <Import Condition="Exists('$(VCTargetsPath)\BuildCustomizations\OrbisWavePsslc.props')" Project="$(VCTargetsPath)\BuildCustomizations\OrbisWavePsslc.props" />
+    <Import Condition="Exists('$(VCTargetsPath)\BuildCustomizations\SCU.props')" Project="$(VCTargetsPath)\BuildCustomizations\SCU.props" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">
+    <IncludePath>C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\StubMaker\Include;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\fmtlib\fmtlib;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\minhook\libMinhook;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\liborbisutil\liborbisutil\include;$(IncludePath)</IncludePath>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">
+    <ClCompile>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions);</PreprocessorDefinitions>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalIncludeDirectories>C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\StubMaker\Include;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\fmtlib\fmtlib;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\minhook\libMinhook;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\liborbisutil\liborbisutil\include;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <CppLanguageStd>Cpp17</CppLanguageStd>
+      <CppExceptions>true</CppExceptions>
+      <RuntimeTypeInfo>true</RuntimeTypeInfo>
+      <AdditionalOptions>-fPIC %(AdditionalOptions)</AdditionalOptions>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+    </ClCompile>
+    <Link>
+      <Addressing>NonAslr</Addressing>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'">
+    <ClCompile>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions);</PreprocessorDefinitions>
+      <OptimizationLevel>Level2</OptimizationLevel>
+      <CppLanguageStd>Cpp17</CppLanguageStd>
+      <AdditionalIncludeDirectories>C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\StubMaker\Include;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\fmtlib\fmtlib;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\minhook\libMinhook;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\liborbisutil\liborbisutil\include;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <CppExceptions>true</CppExceptions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="source\renderer\imgui\backend\imgui_impl_gnm.cpp" />
+    <ClCompile Include="source\renderer\imgui\backend\imgui_impl_orbis.cpp" />
+    <ClCompile Include="source\renderer\imgui\imgui.cpp" />
+    <ClCompile Include="source\renderer\imgui\imgui_demo.cpp" />
+    <ClCompile Include="source\renderer\imgui\imgui_draw.cpp" />
+    <ClCompile Include="source\renderer\imgui\imgui_tables.cpp" />
+    <ClCompile Include="source\renderer\imgui\imgui_widgets.cpp" />
+    <ClCompile Include="source\renderer\hooks\sce_gnm.cpp" />
+    <ClCompile Include="source\renderer\hooks\sce_kernel.cpp" />
+    <ClCompile Include="source\renderer\hooks\sce_video.cpp" />
+    <ClCompile Include="source\renderer\render_context.cpp" />
+    <ClCompile Include="source\renderer\utils\shaders.cpp" />
+    <ClCompile Include="source\renderer\utils\texture.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="source\renderer\imgui\backend\imgui_impl_gnm.h" />
+    <ClInclude Include="source\renderer\imgui\backend\imgui_impl_orbis.h" />
+    <ClInclude Include="source\renderer\imgui\imconfig.h" />
+    <ClInclude Include="source\renderer\imgui\imgui.h" />
+    <ClInclude Include="source\renderer\imgui\imgui_internal.h" />
+    <ClInclude Include="source\renderer\imgui\imstb_rectpack.h" />
+    <ClInclude Include="source\renderer\imgui\imstb_textedit.h" />
+    <ClInclude Include="source\renderer\imgui\imstb_truetype.h" />
+    <ClInclude Include="source\renderer\imgui\shaders\graphics\matrix4unaligned.h" />
+    <ClInclude Include="source\renderer\imgui\shaders\graphics\matrix4x3unaligned.h" />
+    <ClInclude Include="source\renderer\imgui\shaders\graphics\shader_common.h" />
+    <ClInclude Include="source\renderer\imgui\shaders\graphics\vector2unaligned.h" />
+    <ClInclude Include="source\renderer\imgui\shaders\graphics\vector3unaligned.h" />
+    <ClInclude Include="source\renderer\imgui\shaders\graphics\vector4unaligned.h" />
+    <ClInclude Include="source\renderer\imgui\shaders\imgui_srt_common.h" />
+    <ClInclude Include="source\renderer\imgui\stb_image.h" />
+    <ClInclude Include="source\renderer\render_context.h" />
+    <ClInclude Include="source\renderer\utils\shaders.h" />
+    <ClInclude Include="source\renderer\utils\texture.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <WavePsslc Include="source\renderer\imgui\shaders\imgui_p.pssl">
+      <Embed Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">true</Embed>
+      <SdbCache Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">CacheAst</SdbCache>
+      <Embed Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'">true</Embed>
+    </WavePsslc>
+    <WavePsslc Include="source\renderer\imgui\shaders\imgui_vv.pssl">
+      <Embed Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">true</Embed>
+      <SdbCache Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">CacheAst</SdbCache>
+      <Embed Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'">true</Embed>
+    </WavePsslc>
+  </ItemGroup>
+  <Import Condition="'$(ConfigurationType)' == 'Makefile' and Exists('$(VCTargetsPath)\Platforms\$(Platform)\SCE.Makefile.$(Platform).targets')" Project="$(VCTargetsPath)\Platforms\$(Platform)\SCE.Makefile.$(Platform).targets" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Condition="Exists('$(VCTargetsPath)\BuildCustomizations\OrbisWavePsslc.targets')" Project="$(VCTargetsPath)\BuildCustomizations\OrbisWavePsslc.targets" />
+    <Import Condition="Exists('$(VCTargetsPath)\BuildCustomizations\SCU.targets')" Project="$(VCTargetsPath)\BuildCustomizations\SCU.targets" />
+  </ImportGroup>
+</Project>
