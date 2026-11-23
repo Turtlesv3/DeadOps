@@ -669,6 +669,7 @@ void* stop_thread(void*) {
 
 extern "C" {
     int module_start(size_t argc, const void* args) {
+        (void)argc; (void)args;
         ScePthread thread;
 
         scePthreadCreate(&thread, nullptr, start_thread, nullptr, "DeadOps Init");
@@ -678,6 +679,7 @@ extern "C" {
     }
 
     int module_stop(size_t argc, const void* args) {
+        (void)argc; (void)args;
         ScePthread thread;
         scePthreadCreate(&thread, nullptr, stop_thread, nullptr, "DeadOps Fini");
         scePthreadJoin(thread, nullptr);
