@@ -34,6 +34,7 @@
     <ClCompile Include="games\t7\t7_spt.cpp"><Filter>games\t7</Filter></ClCompile>
     <ClCompile Include="games\t8\t8_xasset.cpp"><Filter>games\t8</Filter></ClCompile>
     <ClCompile Include="games\t9\t9_xasset.cpp"><Filter>games\t9</Filter></ClCompile>
+    <ClCompile Include="games\t9\t9_statprobe.cpp"><Filter>games\t9</Filter></ClCompile>
     <ClCompile Include="games\iw7\iw7_spt.cpp"><Filter>games\iw7</Filter></ClCompile>
     <!-- Compiler -->
     <ClCompile Include="compiler\gsc_compile.cpp"><Filter>compiler</Filter></ClCompile>
@@ -71,6 +72,7 @@
     <ClInclude Include="games\t7\t7_spt.h"><Filter>games\t7</Filter></ClInclude>
     <ClInclude Include="games\t8\t8_xasset.h"><Filter>games\t8</Filter></ClInclude>
     <ClInclude Include="games\t9\t9_xasset.h"><Filter>games\t9</Filter></ClInclude>
+    <ClInclude Include="games\t9\t9_statprobe.h"><Filter>games\t9</Filter></ClInclude>
     <ClInclude Include="games\iw7\iw7_spt.h"><Filter>games\iw7</Filter></ClInclude>
   </ItemGroup>
 </Project>

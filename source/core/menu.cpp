@@ -65,6 +65,37 @@ static ScePthreadMutex g_messageLock;
 static bool g_locksInitialized = false;
 static ScriptItem g_items[64];
 static int g_itemCount = 0;
+
+// Folder-scan items are rebuilt from disk on every refresh. Keep the enabled
+// state beside them so a reload cannot silently re-arm a script the user
+// turned off, and so nothing is injected until it is explicitly enabled.
+struct PathState { char path[512]; bool enabled; };
+static PathState g_pathStates[64];
+static int g_pathStateCount = 0;
+
+static bool pathEnabled(const char* path) {
+    if (!path || !path[0]) return false;
+    for (int i = 0; i < g_pathStateCount; ++i)
+        if (!strcmp(g_pathStates[i].path, path))
+            return g_pathStates[i].enabled;
+    return false;
+}
+
+static void setPathEnabled(const char* path, bool enabled) {
+    if (!path || !path[0]) return;
+    for (int i = 0; i < g_pathStateCount; ++i) {
+        if (!strcmp(g_pathStates[i].path, path)) {
+            g_pathStates[i].enabled = enabled;
+            return;
+        }
+    }
+    if (g_pathStateCount >= (int)(sizeof(g_pathStates) / sizeof(g_pathStates[0]))) return;
+    PathState* s = &g_pathStates[g_pathStateCount++];
+    strncpy(s->path, path, sizeof(s->path) - 1);
+    s->path[sizeof(s->path) - 1] = '\0';
+    s->enabled = enabled;
+}
+
 static int g_selected = 0;
 static bool g_inputsEnabled = true;
 static uint32_t g_prevButtons = 0;
@@ -171,7 +202,7 @@ static void addScriptFile(const char* folder, const char* sub, const char* name)
     else
         snprintf(item->display, sizeof(item->display), "%s [%s]", name,
                  item->compiled ? "GSC" : "SRC");
-    item->active = true;
+    item->active = pathEnabled(item->path);
     item->configIndex = -1;
 }
 
@@ -333,6 +364,7 @@ static void syncAppliedStatesLocked() {
         else if (isT8()) g_items[i].active = t8::isApplied(ci);
         else if (isT9()) g_items[i].active = t9::isApplied(ci);
         else if (isIw7()) g_items[i].active = iw7::isApplied(ci);
+        setPathEnabled(g_items[i].path, g_items[i].active);
     }
 }
 
@@ -375,11 +407,13 @@ static void injectSelected() {
             base = base ? base + 1 : item->path;
             bool ok = compileSourceNow(item->path, base, status, sizeof(status));
             item->active = ok;
+            setPathEnabled(item->path, item->active);
             if (ok) item->compiled = true;
             menuLog("inject %s: %s", item->display, status);
             return;
         }
         item->active = true;
+        setPathEnabled(item->path, true);
         menuLog("enabled: %s", item->display);
     }
 }
@@ -406,6 +440,7 @@ static void unloadSelected() {
         menuLog("unload %s: %s", item->display, ok ? "OK" : "FAILED");
     } else {
         item->active = false;
+        setPathEnabled(item->path, false);
         menuLog("disabled: %s", item->display);
     }
 }
@@ -470,7 +505,9 @@ static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
 }
 
 bool isPathActive(const char* path) {
-    if (!path || !path[0]) return true;
+    // Fail closed: an asset the user never enabled in the menu must not be
+    // injected just because it was not in the scanned item list.
+    if (!path || !path[0]) return false;
     scePthreadMutexLock(&g_menuLock);
     for (int i = 0; i < g_itemCount; ++i) {
         if (!strcasecmp(path, g_items[i].path)) {
@@ -479,8 +516,9 @@ bool isPathActive(const char* path) {
             return active;
         }
     }
+    bool active = pathEnabled(path);
     scePthreadMutexUnlock(&g_menuLock);
-    return true;
+    return active;
 }
 
 void initLock() {

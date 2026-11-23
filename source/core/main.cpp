@@ -4,6 +4,7 @@
 #include "t7_spt.h"
 #include "t8_xasset.h"
 #include "t9_xasset.h"
+#include "t9_statprobe.h"
 #include "iw7_spt.h"
 #include "fov.hpp"
 #include "dlc_unlock.hpp"
@@ -649,7 +650,10 @@ void* start_thread(void*) {
         if (getBaseAddress()) t8::init(getBaseAddress());
     } else if (isT9()) {
         // T9 / Cold War: ScriptParseTree XAsset pool (config offset or sigscan).
-        if (getBaseAddress()) t9::init(getBaseAddress());
+        if (getBaseAddress()) {
+            t9::init(getBaseAddress());
+            t9_statprobe::init(getBaseAddress());
+        }
     } else if (isIw7()) {
         // IW7: research scaffold - config-driven buffer swap. See
         // docs/IW7_INJECTION_RESEARCH.md. Run iw7::discover() once to
@@ -744,6 +748,7 @@ void* stop_thread(void*) {
     dlcunlock::shutdown();
     t7_spt::shutdown();
     t8::shutdown();
+    t9_statprobe::shutdown();
     t9::shutdown();
     iw7::shutdown();
 

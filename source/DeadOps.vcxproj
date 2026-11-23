@@ -29,6 +29,7 @@
     <ClCompile Include="games\t7\t7_spt.cpp" />
     <ClCompile Include="games\t8\t8_xasset.cpp" />
     <ClCompile Include="games\t9\t9_xasset.cpp" />
+    <ClCompile Include="games\t9\t9_statprobe.cpp" />
     <ClCompile Include="games\iw7\iw7_spt.cpp" />
     <!-- Compiled here (not from liborbisrender.a) so our create() diagnostic hooks apply -->
     <ClCompile Include="vendor\liborbisrender\source\renderer\render_context.cpp" />
@@ -66,6 +67,7 @@
     <ClInclude Include="games\t7\t7_spt.h" />
     <ClInclude Include="games\t8\t8_xasset.h" />
     <ClInclude Include="games\t9\t9_xasset.h" />
+    <ClInclude Include="games\t9\t9_statprobe.h" />
     <ClInclude Include="games\iw7\iw7_spt.h" />
     <!-- Bundled compiler headers (included transitively; listed for IDE visibility) -->
     <ClInclude Include="compiler\stdinc.hpp" />
