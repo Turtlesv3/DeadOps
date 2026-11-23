@@ -282,8 +282,9 @@ void configOptionValue(int i, char* out, int cap) {
         case CFG_FOV: {
             if (isIw7()) {
                 float f = 0.0f;
-                int v = console::iw7GetFov(&f) ? (int)f : g_cfg.fov;
-                snprintf(out, cap, "%d%s", v, console::iw7GetFov(&f) ? "" : " (n/a)");
+                bool ok = console::iw7GetFov(&f);
+                int v = ok ? (int)f : g_cfg.fov;
+                snprintf(out, cap, "%d%s", v, ok ? "" : " (n/a)");
             } else {
                 int v = fov::available() ? (int)fov::get() : g_cfg.fov;
                 snprintf(out, cap, "%d%s", v, fov::available() ? "" : " (n/a)");
@@ -435,10 +436,14 @@ void configOptionAdjust(int i, int d) {
         }
         case CFG_ENABLED:
             g_cfg.enabled = !g_cfg.enabled;
+            g_wantVisible = g_cfg.enabled;
             break;
         case CFG_RESET:
             fov::unlock();
             g_cfg = overlayDefaultConfig();
+            g_lockFovTarget = g_cfg.fov;
+            g_wantVisible = g_cfg.enabled;
+            g_fovFromConfig = false;
             applyAccent(g_cfg.accentHue);
             g_posDirty = g_sizeDirty = true;
             break;
@@ -504,7 +509,6 @@ bool saveConfig() {
 }
 
 // Handle pad input while the overlay is visible (raw buttons, no L1 needed).
-static uint32_t s_prevButtons = 0;
 static uint32_t s_repeatMask = 0;   // which D-pad button is currently held for repeat
 static uint32_t s_tabRepeatMask = 0; // L1/R1 tab-switch repeat
 static uint64_t s_tabRepeatNext = 0;
@@ -540,7 +544,7 @@ void handlePadInput(uint32_t buttons, uint32_t prev, int touchNum) {
         if (cur & 0x8) {
             g_captureBind = false; g_capturing = false;
             menu::overlaySetStatus("Bind capture cancelled");
-            s_prevButtons = buttons;
+            
             return;
         }
 
@@ -555,7 +559,7 @@ void handlePadInput(uint32_t buttons, uint32_t prev, int touchNum) {
                 g_captureLastActivity = now;
                 menu::overlaySetStatus("Bind capture: press & hold your full combo...");
             }
-            s_prevButtons = buttons;
+            
             return;
         }
 
@@ -573,7 +577,7 @@ void handlePadInput(uint32_t buttons, uint32_t prev, int touchNum) {
         if (now - g_captureStart > 10000000ULL) {
             g_captureBind = false; g_capturing = false;
             menu::overlaySetStatus("Bind capture timed out");
-            s_prevButtons = buttons;
+            
             return;
         }
 
@@ -589,7 +593,7 @@ void handlePadInput(uint32_t buttons, uint32_t prev, int touchNum) {
             char m[96]; snprintf(m, sizeof(m), "Open bind set to %s (save with CROSS)", bs);
             menu::overlaySetStatus(m);
         }
-        s_prevButtons = buttons;
+        
         return; // swallow all input while capturing
     }
 
@@ -608,7 +612,7 @@ void handlePadInput(uint32_t buttons, uint32_t prev, int touchNum) {
         }
         if (tabDir == L1) g_tab = (g_tab - 1 + TAB_COUNT) % TAB_COUNT;
         else if (tabDir == R1) g_tab = (g_tab + 1) % TAB_COUNT;
-        if (tabDir) { s_repeatMask = 0; s_prevButtons = buttons; return; }
+        if (tabDir) { s_repeatMask = 0;  return; }
     }
 
     if (g_tab == TAB_SCRIPTS) {
@@ -701,7 +705,7 @@ void handlePadInput(uint32_t buttons, uint32_t prev, int touchNum) {
             g_captureStart = now;
             g_captureLastActivity = now;
             menu::overlaySetStatus("Bind capture: release all, hold full combo");
-            s_prevButtons = buttons;
+            
             return;
         }
 
@@ -750,7 +754,7 @@ void handlePadInput(uint32_t buttons, uint32_t prev, int touchNum) {
     }
     // Info tab is read-only; LB/RB still work.
 
-    s_prevButtons = buttons;
+    
 }
 
 OverlayConfig overlayDefaultConfig() {
@@ -1038,8 +1042,9 @@ static void renderCallback(int flipIndex) {
                 ImGui::TextColored(C_DIM, "No players detected - join a match, then R3 to refresh.");
             } else {
                 for (int i = 0; i < n; ++i) {
-                    const console::PlayerInfo* p = console::player(i);
-                    if (!p) continue;
+                    console::PlayerInfo snap{};
+                    if (!console::playerCopy(i, snap)) continue;
+                    const console::PlayerInfo* p = &snap;
                     bool sel = (i == g_playerSel);
                     if (sel) {
                         ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -1370,6 +1375,7 @@ void shutdown() {
 void toggle() {
     if (!g_active.load()) return;
     g_wantVisible = !g_wantVisible.load();
+    g_cfg.enabled = g_wantVisible.load();
 }
 
 bool isActive() { return g_active.load(); }

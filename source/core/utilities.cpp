@@ -10,8 +10,8 @@ const gameInfo* g_game = nullptr;
 // for system libs the game has already loaded. Returns 0 on failure.
 uint64_t resolveLibraryExport(const char* sprxPath, const char* symbol) {
     if (!sprxPath || !symbol) return 0;
-    // The 6-arg form with pRes=nullptr can fail for already-loaded system libs
-    // on some firmwares; omitting the trailing args maps to the same syscall.
+    // Passing pRes/pOpt=nullptr resolves an already-loaded system library to
+    // its existing handle on every supported firmware.
     SceKernelModule handle = sceKernelLoadStartModule(sprxPath, 0, nullptr, 0, nullptr, nullptr);
     if (handle < 0) return 0;
     void* addr = nullptr;

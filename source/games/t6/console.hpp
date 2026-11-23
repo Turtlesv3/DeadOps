@@ -53,6 +53,8 @@ struct PlayerInfo {
 int refreshPlayers();
 int playerCount();
 const PlayerInfo* player(int i);
+// Snapshot under the console lock. Preferred for callers on other threads.
+bool playerCopy(int i, PlayerInfo& out);
 
 // Per-player actions (use the name from player(i)).
 bool playerGiveAllPerks(int i);

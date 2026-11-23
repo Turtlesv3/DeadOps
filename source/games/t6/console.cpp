@@ -3,6 +3,9 @@
 #include "minhook.h"
 #include <kernel.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <mutex>
 #include "goldhen.h"
 #include "iw7_spt.h"
 
@@ -12,15 +15,37 @@ static CbufAddText_t g_Cbuf = nullptr;
 static uint64_t g_gameBase = 0;
 static char g_msg[128] = "Cbuf not available";
 
+// Guards g_msg plus the shared player snapshot (g_players / g_playerCount).
+// The pad thread writes these, the render thread reads them.
+static std::mutex g_consoleMutex;
+
+// Caller must already hold g_consoleMutex.
+static void setMessageUnlocked(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(g_msg, sizeof(g_msg), fmt, args);
+    va_end(args);
+}
+
+static void setMessage(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    {
+        std::lock_guard<std::mutex> lock(g_consoleMutex);
+        vsnprintf(g_msg, sizeof(g_msg), fmt, args);
+    }
+    va_end(args);
+}
+
 bool console::init(uint64_t base, uint64_t rva) {
     g_Cbuf = nullptr;
     g_gameBase = base;
-    snprintf(g_msg, sizeof(g_msg), "Cbuf not available");
+    setMessage("Cbuf not available");
     if (!base || !rva) return false;
     uint64_t addr = base + rva;
     if (!hasValidOffset(addr)) return false;
     g_Cbuf = (CbufAddText_t)(uintptr_t)addr;
-    snprintf(g_msg, sizeof(g_msg), "Cbuf @ 0x%llX", (unsigned long long)addr);
+    setMessage("Cbuf @ 0x%llX", (unsigned long long)addr);
     dbgPrint("[cbuf] Cbuf_AddText resolved @ 0x%llX", (unsigned long long)addr);
     return true;
 }
@@ -43,17 +68,23 @@ static uint64_t iw7Addr(uint64_t a) {
     return a + (base >= 0x400000ULL ? base - 0x400000ULL : 0);
 }
 
-bool console::iw7Exec(const char* cmd) {
+// Caller must hold g_consoleMutex.
+static bool iw7ExecUnlocked(const char* cmd) {
     if (!isIw7() || !cmd || !cmd[0]) return false;
     uint64_t addr = iw7Addr(IW7_CBUF_ADDR);
     if (!hasValidOffset(addr)) {
-        snprintf(g_msg, sizeof(g_msg), "IW7 Cbuf not available");
+        setMessageUnlocked("IW7 Cbuf not available");
         return false;
     }
     typedef int64_t (*CbufFn)(int, const char*);
     ((CbufFn)(uintptr_t)addr)(0, cmd);
-    snprintf(g_msg, sizeof(g_msg), "Executed: %.40s", cmd);
+    setMessageUnlocked("Executed: %.40s", cmd);
     return true;
+}
+
+bool console::iw7Exec(const char* cmd) {
+    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    return iw7ExecUnlocked(cmd);
 }
 
 bool console::iw7UnlockLoot() {
@@ -102,7 +133,7 @@ bool console::iw7SetFov(float v) {
     snprintf(cmd, sizeof(cmd), "set cg_fov %d\n", (int)v);
     bool ok = console::iw7Exec(cmd);
 
-    snprintf(g_msg, sizeof(g_msg), "FOV %s: %.0f", (wrote || ok) ? "set" : "failed", v);
+    setMessage("FOV %s: %.0f", (wrote || ok) ? "set" : "failed", v);
     return wrote || ok;
 }
 
@@ -178,7 +209,7 @@ bool console::iw7EnforceFov(float target) {
 bool console::exec(const char* cmd) {
     if (!g_Cbuf || !cmd || !cmd[0]) return false;
     g_Cbuf(0, cmd);
-    snprintf(g_msg, sizeof(g_msg), "Executed: %.40s", cmd);
+    setMessage("Executed: %.40s", cmd);
     return true;
 }
 
@@ -325,29 +356,29 @@ bool console::runFeature(int i) {
     const Feature* set = currentSet(&c);
     if (i >= 0 && i < c && isIw7() && !strcmp(set[i].name, "UNLOCK ALL LOOT (variants/camos)")) {
         bool sent = console::iw7UnlockLoot();
-        snprintf(g_msg, sizeof(g_msg), "ui_unlock_loot: %s", sent ? "set (restart LUI/match)" : "FAILED");
+        setMessage("ui_unlock_loot: %s", sent ? "set (restart LUI/match)" : "FAILED");
         return sent;
     }
     if (i >= 0 && i < c && isIw7() && !strcmp(set[i].name, "UNLOCK ALL ITEMS (weapons/variants)")) {
         bool on = !iw7::unlockAllItemsActive();
         iw7::applyUnlockAllItems(on);
-        snprintf(g_msg, sizeof(g_msg), "Item unlock hook: %s", on ? "ON" : "OFF");
+        setMessage("Item unlock hook: %s", on ? "ON" : "OFF");
         return true;
     }
     if (i >= 0 && i < c) {
         // Direct party-state bypass — see forceStartZombies().
         if (!strcmp(set[i].name, "Dump all GSC (memory scan)")) {
             dumpAllGscMemory();
-            snprintf(g_msg, sizeof(g_msg), "GSC memory scan started");
+            setMessage("GSC memory scan started");
             return true;
         }
         if (!strcmp(set[i].name, "Force start ZM match")) {
             bool on = forceStartZombies();
-            snprintf(g_msg, sizeof(g_msg), "Force start %s", on ? "ON" : "OFF");
+            setMessage("Force start %s", on ? "ON" : "OFF");
             return true;
         }
         bool ok = runCmds(set[i].cmds);
-        snprintf(g_msg, sizeof(g_msg), "%s: %s", set[i].name, ok ? "OK" : "FAILED");
+        setMessage("%s: %s", set[i].name, ok ? "OK" : "FAILED");
         return ok;
     }
     // trailing universal entry -> run custom cmd.txt
@@ -362,7 +393,7 @@ bool console::runFeature(int i) {
 int console::runFile() {
     if (!console::available()) return -1;
     char* data = readWholeFile("/data/DeadOps/cmd.txt", nullptr, 64 * 1024);
-    if (!data) { snprintf(g_msg, sizeof(g_msg), "cmd.txt not found"); return -1; }
+    if (!data) { setMessage("cmd.txt not found"); return -1; }
     int count = 0;
     char* p = data;
     while (*p) {
@@ -375,7 +406,7 @@ int console::runFile() {
         p = nl + 1;
     }
     free(data);
-    snprintf(g_msg, sizeof(g_msg), "cmd.txt: %d cmd", count);
+    setMessage("cmd.txt: %d cmd", count);
     return count;
 }
 
@@ -388,8 +419,18 @@ static constexpr uint64_t kClientRecordSize     = 320256ULL;
 static constexpr uint64_t kClientNameOffset     = 22456ULL;
 static constexpr int      kMaxClients           = 8;
 
-static console::PlayerInfo g_players[kMaxClients];
+// IW7 can report up to 18 clients in one snapshot, T6 up to 8. Both games
+// share this buffer, so size it for the larger count and clamp every writer.
+static constexpr int      kIW7MaxClients        = 18;
+static constexpr int      kMaxPlayers           = (kIW7MaxClients > kMaxClients) ? kIW7MaxClients : kMaxClients;
+
+static console::PlayerInfo g_players[kMaxPlayers];
 static int g_playerCount = 0;
+
+// Caller must hold g_consoleMutex.
+static const console::PlayerInfo* playerUnlocked(int i) {
+    return (i >= 0 && i < g_playerCount) ? &g_players[i] : nullptr;
+}
 
 static void copyGameName(char* dst, size_t cap, uint64_t addr) {
     dst[0] = '\0';
@@ -409,9 +450,10 @@ static void copyGameName(char* dst, size_t cap, uint64_t addr) {
 // connection state at client+8 (uint8, >=3 connected, ==5 active).
 static constexpr uint64_t kIW7ClientArrayRva = 0x3ADDC20ULL; // 0x7ADDC20 - 0x400000
 static constexpr uint64_t kIW7ClientCountRva = 0x3ADDCB0ULL; // 0x7ADDCB0 - 0x400000
-static constexpr int      kIW7MaxClients    = 18;
 
-static int refreshPlayersIW7() {
+// Caller must hold g_consoleMutex. Writes the shared snapshot directly; the
+// public refreshPlayers() owns the lock so this never re-locks.
+static int refreshPlayersIW7Unlocked() {
     if (!g_gameBase) return 0;
 
     auto read64 = [](uint64_t addr, uint64_t* out) -> bool {
@@ -425,11 +467,11 @@ static int refreshPlayersIW7() {
     int n = 0;
     if (gh_read(&n, countAddr, 4) != 0) return 0;
     if (n <= 0) return 0;
-    if (n > kIW7MaxClients) n = kIW7MaxClients;
+    if (n > kMaxPlayers) n = kMaxPlayers;
 
     uint64_t arr = g_gameBase + kIW7ClientArrayRva;
     int count = 0;
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n && count < kMaxPlayers; ++i) {
         uint64_t client = 0;
         if (!read64(arr + (uint64_t)i * 8, &client)) continue;
         if (!hasValidOffset(client)) continue;
@@ -453,17 +495,18 @@ static int refreshPlayersIW7() {
 }
 
 int console::refreshPlayers() {
+    std::lock_guard<std::mutex> lock(g_consoleMutex);
     g_playerCount = 0;
     if (!g_gameBase) return 0;
 
     if (isIw7())
-        return g_playerCount = refreshPlayersIW7();
+        return g_playerCount = refreshPlayersIW7Unlocked();
 
     uint64_t array = *(uint64_t*)(uintptr_t)(g_gameBase + kClientArrayGlobalRva);
     // Heap pointers on ORBIS are low addresses; reject anything implausible.
     if (array < 0x100000ULL || array > 0x90000000ULL) return 0;
 
-    for (int i = 0; i < kMaxClients; ++i) {
+    for (int i = 0; i < kMaxClients && g_playerCount < kMaxPlayers; ++i) {
         uint64_t rec = array + (uint64_t)i * kClientRecordSize;
         int state = *(int*)(uintptr_t)rec;
         if (state < 3) continue; // not connected
@@ -479,10 +522,22 @@ int console::refreshPlayers() {
     return g_playerCount;
 }
 
-int console::playerCount() { return g_playerCount; }
+int console::playerCount() {
+    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    return g_playerCount;
+}
 
 const console::PlayerInfo* console::player(int i) {
-    return (i >= 0 && i < g_playerCount) ? &g_players[i] : nullptr;
+    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    return playerUnlocked(i);
+}
+
+bool console::playerCopy(int i, PlayerInfo& out) {
+    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    const PlayerInfo* p = playerUnlocked(i);
+    if (!p) return false;
+    out = *p;
+    return true;
 }
 
 // Full specialty list verified from the 1.11 build. setPerk takes
@@ -507,32 +562,31 @@ static const char* const kPerks[] = {
     "specialty_twogrenades", "specialty_twoprimaries", "specialty_unlimitedsprint",
 };
 
-// IW7: ImGui player actions go through the GSC bridge (no host needed).
-// Action codes match mm_plywatch in mag_menu_ZM.gsc.
 // IW7 direct player actions via the game's command executor (no host needed).
 // Only actions with a real console command are supported here; everything else
 // lives in the GSC mod menu (which is where mod options belong).
-static bool iw7PlayerAction(int i, int action) {
-    const console::PlayerInfo* p = console::player(i);
+// Caller must hold g_consoleMutex and supply a snapshot entry it resolved.
+static bool iw7PlayerActionUnlocked(const console::PlayerInfo* p, int action) {
     if (!p || !isIw7()) return false;
 
     char cmd[128];
     if (action == 2) { // Kick
         snprintf(cmd, sizeof(cmd), "kick %s\n", p->name);
     } else {
-        snprintf(g_msg, sizeof(g_msg), "Action only in GSC menu");
+        setMessageUnlocked("Action only in GSC menu");
         return false;
     }
 
-    bool ok = console::iw7Exec(cmd);
-    snprintf(g_msg, sizeof(g_msg), "Kick -> %s", p->name);
+    bool ok = iw7ExecUnlocked(cmd);
+    setMessageUnlocked("Kick -> %s", p->name);
     return ok;
 }
 
 bool console::playerGiveAllPerks(int i) {
-    const PlayerInfo* p = player(i);
+    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    const PlayerInfo* p = playerUnlocked(i);
     if (!p) return false;
-    if (isIw7()) return iw7PlayerAction(i, 1);
+    if (isIw7()) return iw7PlayerActionUnlocked(p, 1);
     if (!g_Cbuf) return false;
     char cmd[160];
     int sent = 0;
@@ -541,24 +595,33 @@ bool console::playerGiveAllPerks(int i) {
         g_Cbuf(0, cmd);
         ++sent;
     }
-    snprintf(g_msg, sizeof(g_msg), "Perks -> %s (%d)", p->name, sent);
+    setMessageUnlocked("Perks -> %s (%d)", p->name, sent);
     return sent > 0;
 }
 
 bool console::playerAction(int i, int action) {
-    if (isIw7()) return iw7PlayerAction(i, action);
-    return false; // T6 uses givePerks/kick directly
+    if (isIw7()) {
+        // Resolve under the lock and use the unlocked helper; the T6 branches
+        // below call public functions that take the lock themselves, so this
+        // branch must not still be holding it.
+        std::lock_guard<std::mutex> lock(g_consoleMutex);
+        return iw7PlayerActionUnlocked(playerUnlocked(i), action);
+    }
+    if (action == 1) return playerGiveAllPerks(i);
+    if (action == 2) return playerKick(i);
+    return false;
 }
 
 bool console::playerKick(int i) {
-    const PlayerInfo* p = player(i);
+    std::lock_guard<std::mutex> lock(g_consoleMutex);
+    const PlayerInfo* p = playerUnlocked(i);
     if (!p) return false;
-    if (isIw7()) return iw7PlayerAction(i, 2);
+    if (isIw7()) return iw7PlayerActionUnlocked(p, 2);
     if (!g_Cbuf) return false;
     char cmd[128];
     snprintf(cmd, sizeof(cmd), "kick %s", p->name);
     g_Cbuf(0, cmd);
-    snprintf(g_msg, sizeof(g_msg), "Kicked %s", p->name);
+    setMessageUnlocked("Kicked %s", p->name);
     return true;
 }
 
@@ -736,5 +799,6 @@ void console::tick() {
 }
 
 void console::lastMessage(char* out, int cap) {
+    std::lock_guard<std::mutex> lock(g_consoleMutex);
     if (out && cap > 0) { strncpy(out, g_msg, cap - 1); out[cap - 1] = '\0'; }
 }

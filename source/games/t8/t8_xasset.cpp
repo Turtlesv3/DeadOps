@@ -155,6 +155,21 @@ int t8::reloadConfig() {
         parseConfigFile(path);
         if (g_poolOffset == 0) g_poolOffset = savedOffset;
     }
+
+    // parseConfigFile may have changed g_poolOffset; keep the live address in sync.
+    XAssetPool pool;
+    memset(&pool, 0, sizeof(pool));
+    if (g_base) {
+        g_poolAddr = g_base + g_poolOffset;
+        if (!readBytes(&pool, g_poolAddr, sizeof(pool)) || !pool.pool ||
+            pool.itemCount <= 0 || pool.itemCount > 100000) {
+            g_ready = false;
+            dbgPrint("[T8] reload: pool invalid @0x%llX - check pool_offset",
+                     (unsigned long long)g_poolAddr);
+        } else {
+            g_ready = true;
+        }
+    }
     return g_scriptCount;
 }
 
@@ -194,8 +209,11 @@ bool t8::apply(int i, char* status, size_t statusCap) {
     }
 
     uint64_t entryAddr = (uint64_t)pool.pool + (uint64_t)idx * kSptEntrySize;
-    SptEntry e;
-    readBytes(&e, entryAddr, sizeof(e));
+    SptEntry e{};
+    if (!readBytes(&e, entryAddr, sizeof(e))) {
+        if (status) snprintf(status, statusCap, "entry read fail");
+        return false;
+    }
 
     size_t len = 0;
     char* data = readWholeFile(sc->dataPath, &len, kMaxScriptSize);
@@ -215,6 +233,12 @@ bool t8::apply(int i, char* status, size_t statusCap) {
         g_orig[slot].len = e.bufferLen;
         g_orig[slot].injected = nullptr;
     }
+    if (slot < 0) {
+        // No room to record the original - writing would leak an unrestorable buffer.
+        free(data);
+        if (status) snprintf(status, statusCap, "no free slot");
+        return false;
+    }
     char* mem = (char*)malloc(len + 1);
     if (!mem) { free(data); if (status) snprintf(status, statusCap, "malloc fail"); return false; }
     memcpy(mem, data, len);
@@ -226,9 +250,18 @@ bool t8::apply(int i, char* status, size_t statusCap) {
     }
 
     // BO4 stores a byte at +0x6 that must be patched during reads; keep buffer raw.
-    writeBytes(&mem, entryAddr + 0x10, sizeof(mem));       // buffer pointer
+    bool okPtr = writeBytes(&mem, entryAddr + 0x10, sizeof(mem));       // buffer pointer
     uint32_t newLen = (uint32_t)len;
-    writeBytes(&newLen, entryAddr + 0x18, sizeof(newLen)); // buffer length
+    bool okLen = writeBytes(&newLen, entryAddr + 0x18, sizeof(newLen)); // buffer length
+    if (!okPtr || !okLen) {
+        // Roll back anything that landed so the entry never dangles on freed mem.
+        if (okPtr) writeBytes(&e.buffer, entryAddr + 0x10, sizeof(e.buffer));
+        if (okLen) writeBytes(&e.bufferLen, entryAddr + 0x18, sizeof(e.bufferLen));
+        free(mem);
+        g_orig[slot].injected = nullptr;
+        if (status) snprintf(status, statusCap, "write fail");
+        return false;
+    }
 
     sc->enabled = true;
     if (status) snprintf(status, statusCap, "injected idx=%d", idx);
@@ -248,8 +281,9 @@ bool t8::unapply(int i) {
     for (int k = 0; k < g_origCount; ++k) {
         if (g_orig[k].index == idx) {
             uint64_t entryAddr = (uint64_t)pool.pool + (uint64_t)idx * kSptEntrySize;
-            writeBytes(&g_orig[k].buffer, entryAddr + 0x10, sizeof(g_orig[k].buffer));
-            writeBytes(&g_orig[k].len, entryAddr + 0x18, sizeof(g_orig[k].len));
+            bool okPtr = writeBytes(&g_orig[k].buffer, entryAddr + 0x10, sizeof(g_orig[k].buffer));
+            bool okLen = writeBytes(&g_orig[k].len, entryAddr + 0x18, sizeof(g_orig[k].len));
+            if (!okPtr || !okLen) return false; // keep the buffer and slot; game may still reference it
             free(g_orig[k].injected); // no longer referenced by the game
             for (int j = k; j < g_origCount - 1; ++j) g_orig[j] = g_orig[j+1];
             --g_origCount;
@@ -274,7 +308,26 @@ bool t8::isApplied(int i) {
 }
 
 void t8::shutdown() {
-    for (int k = 0; k < g_origCount; ++k) free(g_orig[k].injected);
+    // Restore the game's original pointers while the pool is still reachable,
+    // otherwise live SPT entries would be left pointing at memory we free below.
+    XAssetPool pool;
+    memset(&pool, 0, sizeof(pool));
+    bool poolOk = g_poolAddr != 0 &&
+                  readBytes(&pool, g_poolAddr, sizeof(pool)) && pool.pool != nullptr;
+
+    for (int k = 0; k < g_origCount; ++k) {
+        bool restored = false;
+        if (poolOk) {
+            uint64_t entryAddr = (uint64_t)pool.pool + (uint64_t)g_orig[k].index * kSptEntrySize;
+            bool okPtr = writeBytes(&g_orig[k].buffer, entryAddr + 0x10, sizeof(g_orig[k].buffer));
+            bool okLen = writeBytes(&g_orig[k].len, entryAddr + 0x18, sizeof(g_orig[k].len));
+            restored = okPtr && okLen;
+        }
+        // If restore could not be confirmed (including an unreadable pool),
+        // keep the allocation rather than leaving a live entry dangling.
+        if (!restored) continue;
+        free(g_orig[k].injected);
+    }
     g_ready = false;
     g_poolAddr = 0;
     g_origCount = 0;

@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <set>
+#include <mutex>
 
 // Infinite Warfare 1.25 GSC injection.
 
@@ -58,6 +59,9 @@ static detour g_loader2Detour   = {};
 //   +0x000 fake header   +0x040 accepted names
 //   +0x080 abs-jmp trampoline to iw7_callsite_h
 //   +0x180 compressed menu buffer, then helpers + master bytecode
+// Guards the substitution state shared by the detour (game threads) and the
+// UI-thread install/restore paths. The real lookup is called before locking.
+static std::mutex g_substMutex;
 static uint64_t g_fakeBlock       = 0;
 static uint64_t g_stageAddr     = 0;
 static char*    g_codeMaster     = nullptr;
@@ -257,14 +261,22 @@ static void computeHudJmps() {
 static bool g_unlockHookApplied = false;
 static constexpr int kUnlockSites = 3;
 static uint8_t g_unlockOrig[kUnlockSites][3];
+static bool g_unlockSiteOK[kUnlockSites] = { false, false, false };
 
 void applyUnlockAllItems(bool enable) {
     static const uint64_t sites[kUnlockSites] = { 0x89D010ULL, 0x89ED00ULL, 0x89EF70ULL };
     uint8_t patch[3] = { 0xB0, 0x01, 0xC3 }; // mov al,1; ret
 
-    if (enable == g_unlockHookApplied) return;
+    bool anyPatched = false;
+    bool allPatched = true;
+    for (int i = 0; i < kUnlockSites; ++i) {
+        anyPatched = anyPatched || g_unlockSiteOK[i];
+        allPatched = allPatched && g_unlockSiteOK[i];
+    }
+    if (enable ? allPatched : !anyPatched) return;
 
     for (int i = 0; i < kUnlockSites; ++i) {
+        if (g_unlockSiteOK[i] == enable) continue; // already in the requested state
         uint64_t a = sites[i] + g_slide;
         if (enable) {
             if (!readBytes(g_unlockOrig[i], a, 3)) {
@@ -275,12 +287,16 @@ void applyUnlockAllItems(bool enable) {
                 errPrint("[IW7] unlock hook: cannot write 0x%llX", (unsigned long long)a);
                 continue;
             }
+            g_unlockSiteOK[i] = true;
         } else {
             writeBytes(g_unlockOrig[i], a, 3);
+            g_unlockSiteOK[i] = false;
         }
     }
 
-    g_unlockHookApplied = enable;
+    bool good = true;
+    for (int i = 0; i < kUnlockSites; ++i) good = good && g_unlockSiteOK[i];
+    g_unlockHookApplied = enable && good;
     dbgPrint("[IW7] item-unlock hook %s", enable ? "ON" : "OFF");
 }
 
@@ -392,6 +408,8 @@ static void loadOffsets() {
 
 // Configured addresses are image-relative. The live process may be loaded
 // elsewhere, so find the loader byte signature to compute the ASLR slide.
+// Every use adds g_slide at the point of use; loadOffsets() can therefore
+// reload image-relative values without any re-sliding bookkeeping.
 static bool resolveSlide() {
     if (g_slide) return true;
     uint64_t base = getBaseAddress();
@@ -425,25 +443,15 @@ static bool resolveSlide() {
     return ok;
 }
 
-static void applySlide() {
-    if (!g_slide) return;
-    g_hookAddr    = (uint64_t)((int64_t)g_hookAddr + g_slide);
-    g_hashTable   = (uint64_t)((int64_t)g_hashTable + g_slide);
-    g_entryArray  = (uint64_t)((int64_t)g_entryArray + g_slide);
-    g_stagingAddr = (uint64_t)((int64_t)g_stagingAddr + g_slide);
-    g_zoneStart   = (uint64_t)((int64_t)g_zoneStart + g_slide);
-    g_zoneEnd     = (uint64_t)((int64_t)g_zoneEnd + g_slide);
-}
-
 // Walk the hash bucket chain for `hash` and return the matching asset pointer.
 static bool findAssetByHash(uint32_t hash, uint64_t* outAsset, uint32_t* outIndex) {
     if (!outAsset || !hash) return false;
     uint32_t bucket = hash % g_bucketCount;
     uint32_t idx = 0;
-    if (!readBytes(&idx, g_hashTable + bucket * 4, sizeof(idx))) return false;
+    if (!readBytes(&idx, g_hashTable + g_slide + bucket * 4, sizeof(idx))) return false;
 
     for (int step = 0; step < 64 && idx && idx != 0xFFFFFFFFu; ++step) {
-        uint64_t entry = g_entryArray + idx * g_entrySize;
+        uint64_t entry = g_entryArray + g_slide + idx * g_entrySize;
         uint64_t asset = 0;
         uint8_t type = 0;
         uint32_t next = 0;
@@ -508,18 +516,19 @@ int discover() {
     uint64_t scanned = 0;
     uint32_t probe = 0;
     uint32_t probeBucket = 0x02BBF492u % g_bucketCount;
-    bool configOK = readBytes(&probe, g_hashTable + probeBucket * 4, sizeof(probe)) && probe != 0;
+    bool configOK = readBytes(&probe, g_hashTable + g_slide + probeBucket * 4, sizeof(probe)) && probe != 0;
     if (!configOK && scanForHashTable(&scanned)) {
         dbgPrint("[IW7] using scanned hash table 0x%llX (config had 0x%llX)",
-                 (unsigned long long)scanned, (unsigned long long)g_hashTable);
-        g_hashTable = scanned;
+                 (unsigned long long)scanned, (unsigned long long)(g_hashTable + g_slide));
+        g_hashTable = scanned - g_slide;
         uint64_t relEntry = scanned - 0x206388ULL;
         dbgPrint("[IW7] derived entry array 0x%llX (config had 0x%llX)",
-                 (unsigned long long)relEntry, (unsigned long long)g_entryArray);
-        g_entryArray = relEntry;
+                 (unsigned long long)relEntry, (unsigned long long)(g_entryArray + g_slide));
+        g_entryArray = relEntry - g_slide;
     }
     dbgPrint("[IW7] discover: hashTable=0x%llX entryArray=0x%llX buckets=%d",
-             (unsigned long long)g_hashTable, (unsigned long long)g_entryArray, g_bucketCount);
+             (unsigned long long)(g_hashTable + g_slide),
+             (unsigned long long)(g_entryArray + g_slide), g_bucketCount);
 
     // Precache scripts are tiny stubs: comp=16, raw=8, code=3. Scan the whole
     // asset table and report every such script with its real numeric name and
@@ -530,12 +539,12 @@ int discover() {
     std::set<uint32_t> seenIdx;
     for (uint32_t bucket = 0; bucket < g_bucketCount; ++bucket) {
         uint32_t idx = 0;
-        readBytes(&idx, g_hashTable + (uint64_t)bucket * 4, 4);
+        readBytes(&idx, g_hashTable + g_slide + (uint64_t)bucket * 4, 4);
         uint32_t steps = 0;
         while (idx && steps < 256 && visited < 200000) {
             if (!seenIdx.insert(idx).second) break;
             ++visited; ++steps;
-            uint64_t entry = g_entryArray + (uint64_t)idx * g_entrySize;
+            uint64_t entry = g_entryArray + g_slide + (uint64_t)idx * g_entrySize;
             uint64_t asset = 0; uint32_t next = 0; uint8_t type = 0;
             if (!readBytes(&asset, entry, 8)) break;
             if (!readBytes(&next, entry + 0x08, 4)) break;
@@ -686,10 +695,9 @@ bool detect(uintptr_t base, size_t size) {
     (void)size;
     loadOffsets();
     if (!resolveSlide()) return false;
-    applySlide();
     static const uint8_t expected[] = { 0xE8, 0x8F, 0x81, 0xDB, 0xFF };
     uint8_t probe[sizeof(expected)] = {0};
-    if (!readBytes(probe, g_hookAddr, sizeof(probe))) return false;
+    if (!readBytes(probe, g_hookAddr + g_slide, sizeof(probe))) return false;
     if (memcmp(probe, expected, sizeof(expected)) != 0) return false;
     g_base = base;
     return true;
@@ -705,7 +713,7 @@ static void* discoverThread(void* arg) {
 bool init(uintptr_t base, size_t size) {
     g_base = base; g_size = size;
     reloadConfig();          // loads offsets + inject.conf
-    if (resolveSlide()) applySlide();
+    resolveSlide();          // globals stay image-relative; uses add g_slide
     // The loader detour is installed on first injection (injectByHash).
     g_ready = true;
     if (g_runDiscover) {
@@ -717,7 +725,8 @@ bool init(uintptr_t base, size_t size) {
 }
 
 void shutdown() {
-    if (g_unlockHookApplied) applyUnlockAllItems(false);
+    { std::lock_guard<std::mutex> lock(g_substMutex);
+      if (g_unlockHookApplied) applyUnlockAllItems(false); }
     for (auto& a : g_applied) if (a.active) restoreByHash(a.hash);
     if (g_loaderStub) { detourDetach(&g_loaderDetour); g_loaderStub = nullptr; }
     if (g_loader2Stub) { detourDetach(&g_loader2Detour); g_loader2Stub = nullptr; }
@@ -728,7 +737,8 @@ bool isReady() { return g_ready && g_base != 0; }
 
 void logStatus() {
     dbgPrint("[IW7] status hook=0x%llX hashTable=0x%llX",
-             (unsigned long long)g_hookAddr, (unsigned long long)g_hashTable);
+             (unsigned long long)(g_hookAddr + g_slide),
+             (unsigned long long)(g_hashTable + g_slide));
 }
 
 // Called from the patched lookup site at 0x11819AC. Runs the real
@@ -744,8 +754,11 @@ extern "C" uint64_t iw7_callsite_h(uint64_t a1, uint64_t a2, uint64_t a3,
     typedef uint64_t (*OrigFn)(uint64_t, uint64_t, uint64_t,
                                uint64_t, uint64_t, uint64_t);
     OrigFn orig = (OrigFn)(0xF39B40ULL + g_slide);
+    // The real lookup can recurse into this hook, so call it before locking.
     uint64_t result = orig ? orig(a1, a2, a3, a4, a5, a6) : 0;
-    if (result && g_fakeBlock) {
+    if (!result) return result;
+    std::lock_guard<std::mutex> lock(g_substMutex);
+    if (g_fakeBlock) {
         const char* nm = *(const char**)result;
         // A precache script is a tiny stub: comp=16, raw=8, code=3. It has no
         // functions, so replacing it cannot cause "unknown function" errors.
@@ -874,9 +887,17 @@ bool injectByHash(uint32_t hash, const void* data, size_t data_size) {
     } else {
         compLen = bufLen = codeLen = (uint32_t)data_size;
     }
-    int mode = g_activeMode;
+    int mode = 0;
+    { std::lock_guard<std::mutex> lock(g_substMutex); mode = g_activeMode; }
     ModeLayout& L = g_modeLayout[mode];
-    if (codeLen == 0 || codeLen > L.stagingSize || compLen > 0x10000) {
+    // Helper/code offsets are derived from compLen; resolve them before any
+    // mapping so every length can be rejected up front.
+    const uint64_t h1 = (0x180ULL + compLen + 15) & ~15ULL;
+    const uint64_t h2 = h1 + 0x100;
+    const uint64_t cOff = h2 + 0x100;
+    if (data_size < 16 || 16 + (uint64_t)compLen + (uint64_t)codeLen > data_size ||
+        codeLen == 0 || codeLen > L.stagingSize || compLen > 0x10000 ||
+        cOff + (uint64_t)codeLen > L.blockSize) {
         dbgPrint("[IW7] bad lengths comp=%u buf=%u code=%u mode=%d", compLen, bufLen, codeLen, mode);
         free(mem); return false;
     }
@@ -909,11 +930,6 @@ bool injectByHash(uint32_t hash, const void* data, size_t data_size) {
                  mode, (unsigned long long)BLOCK, (unsigned long long)STAGE);
     }
 
-    // Helpers and code sit after the compressed buffer, 16-byte aligned.
-    uint64_t h1 = (0x180ULL + compLen + 15) & ~15ULL;
-    uint64_t h2 = h1 + 0x100;
-    uint64_t cOff = h2 + 0x100;
-
     char* b = (char*)(uintptr_t)BLOCK;
     memset(b, 0, 0x180);
     // Accepted names (double-NUL terminated): ZM precache and MP art script.
@@ -939,8 +955,12 @@ bool injectByHash(uint32_t hash, const void* data, size_t data_size) {
     memcpy(b + h2, g_hudTextCreate,  sizeof(g_hudTextCreate));
     g_helper1Addr = BLOCK + h1;
     g_helper2Addr = BLOCK + h2;
-    g_codeMaster = b + cOff;
 
+    // Publish the live state atomically so a detour sees either the old layout
+    // or the complete new one, never a half-written header. install/restores
+    // never re-lock, so the whole install path fits in one critical section.
+    std::lock_guard<std::mutex> lock(g_substMutex);
+    g_codeMaster = b + cOff;
     g_fakeBlock = BLOCK;
     g_stageAddr = STAGE;
     g_codeMasterLen = codeLen;
@@ -950,13 +970,19 @@ bool injectByHash(uint32_t hash, const void* data, size_t data_size) {
     g_seenCount = 0;
     g_substLogged = 0;
 
-    if (!installCallSiteHook()) { free(mem); return false; }
+    if (!installCallSiteHook()) {
+        g_fakeBlock = 0; g_stageAddr = 0; g_codeMaster = nullptr; g_codeMasterLen = 0;
+        g_hookData = nullptr; g_hookDataSize = 0; g_hookAsset = 0;
+        free(mem); return false;
+    }
     if (!applyExtraPatches()) {
         if (g_callHooked) {
             writeBytes(g_origCallBytes, g_hookAddr + g_slide, sizeof(g_origCallBytes));
             g_callHooked = false;
         }
         restoreExtraPatches();
+        g_fakeBlock = 0; g_stageAddr = 0; g_codeMaster = nullptr; g_codeMasterLen = 0;
+        g_hookData = nullptr; g_hookDataSize = 0; g_hookAsset = 0;
         free(mem); return false;
     }
 
@@ -976,18 +1002,21 @@ bool injectByHash(uint32_t hash, const void* data, size_t data_size) {
 bool restoreByHash(uint32_t hash) {
     for (auto& a : g_applied) {
         if (!a.active || a.hash != hash) continue;
+        std::lock_guard<std::mutex> lock(g_substMutex);
         // Restore the original call instruction - no real asset was modified.
+        // Keep the lock until the live pointers are cleared and the buffer freed:
+        // a detour already past the call site must finish before either happens.
         if (g_callHooked) {
             writeBytes(g_origCallBytes, g_hookAddr + g_slide, sizeof(g_origCallBytes));
             g_callHooked = false;
         }
         restoreExtraPatches();
-        if (a.injectedBuffer) free(a.injectedBuffer);
-        a.injectedBuffer = nullptr; a.active = false;
-        g_hookData = nullptr; g_hookDataSize = 0; g_hookAsset = 0;
         // Keep block/staging mappings (layout is reused on reinject); only
         // clear live pointers so a stale hook can't dereference them.
         g_fakeBlock = 0; g_stageAddr = 0; g_codeMaster = nullptr; g_codeMasterLen = 0;
+        if (a.injectedBuffer) free(a.injectedBuffer);
+        a.injectedBuffer = nullptr; a.active = false;
+        g_hookData = nullptr; g_hookDataSize = 0; g_hookAsset = 0;
         infoPrint("[IW7] RESTORED 0x%X (call site restored)", hash);
         return true;
     }
@@ -1004,7 +1033,8 @@ bool apply(int index, char* out_status, size_t cap) {
     // Only one injection is active at a time; switch modes cleanly by restoring
     // any current injection before setting up the new mode's block/staging.
     for (auto& a : g_applied) if (a.active) restoreByHash(a.hash);
-    g_activeMode = s->mode;   // select ZM/MP block+staging layout for this script
+    // Select ZM/MP block+staging layout for this script.
+    { std::lock_guard<std::mutex> lock(g_substMutex); g_activeMode = s->mode; }
     size_t size = 0;
     char* data = readWholeFile(s->dataPath, &size, kMaxScriptSize);
     if (!data || !size) {

@@ -2,6 +2,7 @@
 #include "goldhen.h"
 #include "definitions.hpp"
 #include <string.h>
+#include <atomic>
 #include <kernel.h>
 
 namespace fov {
@@ -9,10 +10,10 @@ namespace fov {
 static uint64_t g_dvar = 0;      // resolved address of the cg_fov dvar struct
 static uint64_t g_base = 0;      // game base, stored for lazy retries
 static int g_attempts = 0;       // resolution attempts
-static bool g_locked = false;    // enforce our FOV every frame
-static float g_lockValue = 80.0f;
-static float g_desired = 0.0f;   // FOV from config (0 = none) — applied on resolve
-static bool g_desiredLock = false;
+static std::atomic<bool> g_locked{false};    // enforce our FOV every frame
+static std::atomic<float> g_lockValue{80.0f};
+static std::atomic<float> g_desired{0.0f};   // FOV from config (0 = none) — applied on resolve
+static std::atomic<bool> g_desiredLock{false};
 
 // BO2 dvar struct (verified from decompilation):
 //   +0x00  name pointer (char*)
@@ -82,12 +83,13 @@ static uint64_t findDvarByName(uint64_t nameAddr) {
 
 // Apply the configured FOV the moment the dvar becomes available.
 static void applyDesired() {
-    if (!g_dvar || g_desired <= 0.0f) return;
-    if (g_desiredLock) {
-        g_lockValue = g_desired;
-        g_locked = true;
+    float desired = g_desired.load();
+    if (!g_dvar || desired <= 0.0f) return;
+    if (g_desiredLock.load()) {
+        g_lockValue.store(desired);
+        g_locked.store(true);
     }
-    gh_write(&g_desired, g_dvar + DVAR_VALUE_OFFSET, 4);
+    gh_write(&desired, g_dvar + DVAR_VALUE_OFFSET, 4);
 }
 
 // Resolve the dvar. Retries are cheap after the first success because we stop
@@ -103,8 +105,8 @@ static void resolve() {
 void configure(float value, bool lockFov) {
     if (value < 40.0f) value = 40.0f;
     if (value > 130.0f) value = 130.0f;
-    g_desired = value;
-    g_desiredLock = lockFov;
+    g_desired.store(value);
+    g_desiredLock.store(lockFov);
     applyDesired();
 }
 
@@ -143,26 +145,27 @@ bool set(float value) {
 void lock(float value) {
     if (value < 40.0f) value = 40.0f;
     if (value > 130.0f) value = 130.0f;
-    g_desired = value;
-    g_desiredLock = true;
-    g_lockValue = value;
-    g_locked = true;
+    g_desired.store(value);
+    g_desiredLock.store(true);
+    g_lockValue.store(value);
+    g_locked.store(true);
     set(value); // apply immediately
 }
 
 // Re-apply the locked value each frame. Only writes when the live value has
 // drifted, so normal frames cost a single 4-byte read.
 void enforce() {
-    if (!g_locked || !g_dvar) return;
+    if (!g_locked.load() || !g_dvar) return;
     float current = 80.0f;
+    float locked = g_lockValue.load();
     if (gh_read(&current, g_dvar + DVAR_VALUE_OFFSET, 4) == 0 &&
-        current == g_lockValue)
+        current == locked)
         return;
-    gh_write(&g_lockValue, g_dvar + DVAR_VALUE_OFFSET, 4);
+    gh_write(&locked, g_dvar + DVAR_VALUE_OFFSET, 4);
 }
 
-bool isLocked() { return g_locked; }
-void unlock() { g_locked = false; g_desiredLock = false; }
+bool isLocked() { return g_locked.load(); }
+void unlock() { g_locked.store(false); g_desiredLock.store(false); }
 
 bool available() { return g_dvar != 0; }
 

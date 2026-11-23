@@ -55,9 +55,18 @@ static ScriptMapping g_mappings[64];
 static int g_mappingCount = 0;
 static char g_loadedConfigFolder[512] = {0};
 static bool g_configLoaded = false;
+static int64_t g_loadedConfigMtime = 0;
 
 static bool loadInjectConf(const char* folder) {
-    if (g_configLoaded && !strcmp(g_loadedConfigFolder, folder))
+    char checkPath[512];
+    int cn = snprintf(checkPath, sizeof(checkPath), "%s/inject.conf", folder);
+    int64_t mtime = 0;
+    SceKernelStat cst;
+    if (cn > 0 && (size_t)cn < sizeof(checkPath) && sceKernelStat(checkPath, &cst) == 0)
+        mtime = (int64_t)cst.st_mtim.tv_sec * 1000000000LL + cst.st_mtim.tv_nsec;
+
+    if (g_configLoaded && !strcmp(g_loadedConfigFolder, folder) &&
+        g_loadedConfigMtime == mtime)
         return g_mappingCount > 0;
 
     g_mappingCount = 0;
@@ -109,10 +118,11 @@ static bool loadInjectConf(const char* folder) {
         }
     }
 
-    // Cache the "parsed, zero mappings" result too, otherwise a folder with
-    // no inject.conf re-opens and re-parses the file on every asset lookup.
+    // Cache the "parsed, zero mappings" result too, but keep the file's mtime
+    // so an inject.conf created or edited mid-session is picked up.
     strncpy(g_loadedConfigFolder, folder, sizeof(g_loadedConfigFolder) - 1);
     g_loadedConfigFolder[sizeof(g_loadedConfigFolder) - 1] = '\0';
+    g_loadedConfigMtime = mtime;
     g_configLoaded = true;
     if (g_mappingCount > 0)
         dbgPrint("[config] loaded %d mapping(s) from %s", g_mappingCount, confPath);
@@ -357,6 +367,7 @@ static scriptParseTree* t6LoadScript(const char* name) {
 
         if (!obj || objLen < 0x40) {
             dbgPrint("[T6] compile FAILED %s: %s", name, GSC_CompileError());
+            GSC_CompileFree(const_cast<void*>(obj));
             free(buffer);
             return nullptr;
         }
@@ -364,11 +375,13 @@ static scriptParseTree* t6LoadScript(const char* name) {
         char* compiled = (char*)malloc(objLen);
         if (!compiled) {
             dbgPrint("[T6] compile FAILED %s: out of memory for %zu bytes", name, objLen);
+            GSC_CompileFree(const_cast<void*>(obj));
             free(buffer);
             return nullptr;
         }
 
         memcpy(compiled, obj, objLen);
+        GSC_CompileFree(const_cast<void*>(obj));
         free(buffer);
         buffer = compiled;
         len = objLen;
@@ -663,6 +676,7 @@ void* stop_thread(void*) {
     t9::shutdown();
     iw7::shutdown();
     freeScriptOverrides();
+    GSC_CompileShutdown();
 
     return nullptr;
 }

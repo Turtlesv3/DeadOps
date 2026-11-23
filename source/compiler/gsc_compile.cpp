@@ -3,10 +3,17 @@
 
 #include "gsc_compile.hpp"
 
+#include <cstdlib>
+#include <mutex>
+#include <cstring>
+
 namespace {
+std::mutex g_compileLock;
 std::unique_ptr<xsk::arc::t6::context> g_ctx;
 std::vector<std::uint8_t> g_out;
-std::string g_error;
+// Error text is per-thread: a compile on another thread must never replace
+// the message this caller is about to read.
+thread_local std::string t_error;
 
 auto ensure_context() -> xsk::arc::t6::context&
 {
@@ -25,16 +32,20 @@ auto ensure_context() -> xsk::arc::t6::context&
 
 extern "C" const void* GSC_CompileT6(const char* name, const void* src, size_t srcLen, size_t* outLen)
 {
-    g_error.clear();
+    t_error.clear();
 
     if (outLen)
         *outLen = 0;
 
     if (!name || !src)
     {
-        g_error = "no source given";
+        t_error = "no source given";
         return nullptr;
     }
+
+    // The compiler context and output vector are shared process-wide. The
+    // asset detour and the UI eager-validation path call this concurrently.
+    std::lock_guard<std::mutex> guard(g_compileLock);
 
     try
     {
@@ -53,36 +64,52 @@ extern "C" const void* GSC_CompileT6(const char* name, const void* src, size_t s
 
         if (g_out.empty())
         {
-            g_error = "compiler produced nothing";
+            t_error = "compiler produced nothing";
             return nullptr;
         }
+
+        // Hand the caller its own copy. Returning g_out.data() would let a
+        // later compile overwrite the bytes before the caller copies them.
+        void* result = std::malloc(g_out.size());
+        if (!result)
+        {
+            t_error = "out of memory";
+            return nullptr;
+        }
+        std::memcpy(result, g_out.data(), g_out.size());
 
         if (outLen)
             *outLen = g_out.size();
 
-        return g_out.data();
+        return result;
     }
     catch (std::exception const& e)
     {
-        g_error = e.what();
+        t_error = e.what();
     }
     catch (...)
     {
-        g_error = "unknown compiler failure";
+        t_error = "unknown compiler failure";
     }
 
     return nullptr;
 }
 
+extern "C" void GSC_CompileFree(void* p)
+{
+    std::free(p);
+}
+
 extern "C" const char* GSC_CompileError(void)
 {
-    return g_error.c_str();
+    return t_error.c_str();
 }
 
 extern "C" void GSC_CompileShutdown(void)
 {
+    std::lock_guard<std::mutex> guard(g_compileLock);
     g_ctx.reset();
     g_out.clear();
     g_out.shrink_to_fit();
-    g_error.clear();
+    t_error.clear();
 }

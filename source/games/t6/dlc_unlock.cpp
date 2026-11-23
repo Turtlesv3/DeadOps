@@ -101,10 +101,12 @@ declareDetour(sceAppContentAddcontMount);
 static int32_t (*sceAppContentAddcontMount_s)(SceNpServiceLabel, const SceNpUnifiedEntitlementLabel*, SceAppContentMountPoint*) = nullptr;
 static int32_t sceAppContentAddcontMount_h(SceNpServiceLabel, const SceNpUnifiedEntitlementLabel* label, SceAppContentMountPoint* mp) {
     if (!label || !mp) return SCE_APP_CONTENT_ERROR_PARAMETER;
-    int idx = findDlc(label->data);
-    if (idx < 0) return SCE_APP_CONTENT_ERROR_NOT_FOUND;
-    snprintf(mp->data, sizeof(mp->data), "/app0/dlc%02d", idx);
-    return SCE_OK;
+    // There is no real addcont mount for these entitlement-only unlocks.
+    // Fabricating /app0/dlcXX makes the game try to read a directory that
+    // does not exist while it builds its menu. Report the documented error
+    // instead, which callers already know how to handle.
+    (void)mp;
+    return SCE_APP_CONTENT_ERROR_NOT_FOUND;
 }
 
 declareDetour(sceAppContentAddcontUnmount);

@@ -20,6 +20,18 @@ constexpr uint32_t BTN_OPTIONS = SCE_PAD_BUTTON_OPTIONS; // 0x00000008
 
 namespace menu {
 
+// Item state is mutated from the pad hook and read from the render thread.
+// A scoped guard keeps every mutation inside the same lock as the readers.
+class MenuLock {
+public:
+    explicit MenuLock(ScePthreadMutex& m) : m_(m) { scePthreadMutexLock(&m_); }
+    ~MenuLock() { scePthreadMutexUnlock(&m_); }
+    MenuLock(const MenuLock&) = delete;
+    MenuLock& operator=(const MenuLock&) = delete;
+private:
+    ScePthreadMutex& m_;
+};
+
 struct ScriptItem {
     char path[512];
     char display[256];
@@ -110,6 +122,7 @@ static bool compileSourceNow(const char* path, const char* name, char* status, s
     size_t objLen = 0;
     const void* obj = GSC_CompileT6(name, src, len, &objLen);
     bool ok = obj && objLen >= 0x40;
+    GSC_CompileFree(const_cast<void*>(obj));
     if (!ok)
         snprintf(status, cap, "compile FAILED: %s", GSC_CompileError());
     else
@@ -289,7 +302,8 @@ void refresh() {
 // Sync every item's ON/OFF badge with the live injector state. Needed because
 // applying one menu restores any other active menu (single-slot games), and
 // because config reload re-parses the config `enabled` flag.
-static void syncAppliedStates() {
+// Caller must hold g_menuLock. The suffix makes nested locking obvious.
+static void syncAppliedStatesLocked() {
     for (int i = 0; i < g_itemCount; ++i) {
         int ci = g_items[i].configIndex;
         if (ci < 0) continue;
@@ -301,31 +315,32 @@ static void syncAppliedStates() {
 }
 
 static void injectSelected() {
+    MenuLock lock(g_menuLock);
     if (g_itemCount == 0 || g_selected >= g_itemCount) return;
     ScriptItem* item = &g_items[g_selected];
     if (isT7() && item->configIndex >= 0) {
         t7_spt::logSlotStatus();
         char status[128];
         bool ok = t7_spt::applyMenu(item->configIndex, status, sizeof(status));
-        syncAppliedStates();
+        syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
     } else if (isT8() && item->configIndex >= 0) {
         t8::logStatus();
         char status[128];
         bool ok = t8::apply(item->configIndex, status, sizeof(status));
-        syncAppliedStates();
+        syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
     } else if (isT9() && item->configIndex >= 0) {
         t9::logStatus();
         char status[128];
         bool ok = t9::apply(item->configIndex, status, sizeof(status));
-        syncAppliedStates();
+        syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
     } else if (isIw7() && item->configIndex >= 0) {
         iw7::logStatus();
         char status[128];
         bool ok = iw7::apply(item->configIndex, status, sizeof(status));
-        syncAppliedStates();
+        syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
     } else {
         // T5/T6 folder-scan mode. If this is an uncompiled source file, compile
@@ -348,23 +363,24 @@ static void injectSelected() {
 }
 
 static void unloadSelected() {
+    MenuLock lock(g_menuLock);
     if (g_itemCount == 0 || g_selected >= g_itemCount) return;
     ScriptItem* item = &g_items[g_selected];
     if (isT7() && item->configIndex >= 0) {
         bool ok = t7_spt::unapplyMenu(item->configIndex);
-        syncAppliedStates();
+        syncAppliedStatesLocked();
         menuLog("unload %s: %s", item->display, ok ? "OK" : "FAILED");
     } else if (isT8() && item->configIndex >= 0) {
         bool ok = t8::unapply(item->configIndex);
-        syncAppliedStates();
+        syncAppliedStatesLocked();
         menuLog("unload %s: %s", item->display, ok ? "OK" : "FAILED");
     } else if (isT9() && item->configIndex >= 0) {
         bool ok = t9::unapply(item->configIndex);
-        syncAppliedStates();
+        syncAppliedStatesLocked();
         menuLog("unload %s: %s", item->display, ok ? "OK" : "FAILED");
     } else if (isIw7() && item->configIndex >= 0) {
         bool ok = iw7::unapply(item->configIndex);
-        syncAppliedStates();
+        syncAppliedStatesLocked();
         menuLog("unload %s: %s", item->display, ok ? "OK" : "FAILED");
     } else {
         item->active = false;
@@ -410,7 +426,8 @@ static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
         // The overlay owns all input while visible (tabs, config, actions).
         if (isPressed(g_prevButtons, buttons, BTN_OPTIONS)) {
             g_inputsEnabled = !g_inputsEnabled;
-        } else {
+            menuLog("menu input listening %s", g_inputsEnabled ? "ON" : "OFF");
+        } else if (g_inputsEnabled) {
             overlay::handlePadInput(buttons, g_prevButtons, touchNum);
         }
     }
