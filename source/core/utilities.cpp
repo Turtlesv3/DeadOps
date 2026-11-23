@@ -409,6 +409,8 @@ bool readSmallTextFile(const char* path, char* out, size_t cap)
 
 bool readConfigValue(const char* path, const char* key, char* out, size_t cap)
 {
+    // strtok uses shared state. Only call this from module_start/init; do not
+    // call it from the pad hook, render thread, or asset detour.
     char buf[1024];
     if (!readSmallTextFile(path, buf, sizeof(buf))) return false;
     char* line = strtok(buf, "\r\n");

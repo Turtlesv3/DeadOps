@@ -163,6 +163,8 @@ static bool findScriptOverride(const gameInfo* game, const char* name, char* pat
         if (!strcasecmp(name, g_mappings[i].target)) {
             int n = snprintf(path, cap, "%s", g_mappings[i].path);
             if (n > 0 && (size_t)n < cap && sceKernelStat(path, st) >= 0 && !SCE_KERNEL_S_ISDIR(st->st_mode)) {
+                // A configured-but-disabled mapping deliberately wins: it
+                // blocks the filename fallbacks below for that asset name.
                 if (menu::isPathActive(path))
                     return true;
                 return false;

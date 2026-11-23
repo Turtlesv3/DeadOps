@@ -27,9 +27,12 @@ bool IniParser::next(const char** key, const char** value) {
         if (nl) { *nl = '\0'; m_cursor = nl + 1; }
         else { m_cursor = nullptr; }
 
-        // Strip ';' comment.
-        char* semi = strchr(line, ';');
-        if (semi) *semi = '\0';
+        // Strip ';' only at the start of a token. A ';' inside a value
+        // (path, name) is data; configs here comment with '#' anyway.
+        for (char* p = line; *p; ++p) {
+            if (*p != ';') continue;
+            if (p == line || p[-1] == ' ' || p[-1] == '\t') { *p = '\0'; break; }
+        }
 
         iniTrim(line);
         if (line[0] == '\0' || line[0] == '#' || line[0] == '/') continue;
