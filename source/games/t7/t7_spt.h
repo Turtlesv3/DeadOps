@@ -3,9 +3,9 @@
 #include <cstdint>
 #include <cstddef>
 
-// T7/BO3 injection via the single ScriptParseTree slot at 0x547EEF0
-// (0x1496FD0 technique). Overwrites the slot's buffer pointer/length via
-// GoldHEN proc_rw — no detours, no code patches, no allocation-ownership issues.
+// T7/BO3 injection via the single ScriptParseTree slot at 0x547EEF0.
+// Overwrites the slot's buffer pointer/length via privileged proc_rw — no
+// detours, no code patches, no allocation-ownership issues.
 
 namespace t7_spt {
 

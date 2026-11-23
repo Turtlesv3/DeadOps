@@ -20,18 +20,18 @@ and the build. Findings ranked by severity. Each has file:line and a fix.
 `inject/t7_spt.cpp:35-37`
 ```cpp
 static constexpr uint64_t kSlotCandidates[] = {
-    0x547EEF0ULL,   // absolute (0x1496FD0 reference)
+    0x547EEF0ULL,   // absolute address
 };
 ```
-- Only ONE candidate. The code comment says the reference RVA is `0x1496FD0`
-  which + base `0x400000` = `0x1896FD0`, but the candidate is `0x547EEF0`
+- Only ONE candidate. An earlier comment implied a different RVA: with base
+  `0x400000` that resolves to `0x1896FD0`, but the candidate is `0x547EEF0`
   (= base + `0x507EEF0`). The two disagree by ~0x3F0.
 - The slot is **build-specific**. With `BO3Update Modded.pkg` the slot is almost
   certainly at a different address, so `resolveSlot()` fails → `inject()` fails
   with "slot not found" → "not injecting properly".
 - **Fix:** make the slot address configurable in an ini (`spt_slot=` hex, accept
   both absolute and base-relative), and add several candidate addresses. Best:
-  find the correct address live via ps4debug (scan for a `ScriptParseTree` whose
+  find the correct address live via a debugger (scan for a `ScriptParseTree` whose
   `name` starts with `scripts/` and whose buffer is non-null), then hardcode/
   configure it. Note `detect()` already scans for the marker string safely —
   re-use that approach to find the pointer that references it.

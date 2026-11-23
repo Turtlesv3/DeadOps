@@ -1,8 +1,9 @@
 #!/bin/sh
-# Compile the vendored T6 backend with the ORBIS toolchain, outside Visual
-# Studio, so errors come back in seconds while the port is being fixed up.
+# Compile the bundled T6 backend with the ORBIS toolchain from the shell, so
+# errors come back in seconds while the port is being fixed up.
+# Requires SCE_ORBIS_SDK_DIR pointing at your SDK installation root.
 set -u
-CXX="/c/Program Files (x86)/SCE/ORBIS SDKs/12.000/host_tools/bin/orbis-clang++.exe"
+CXX="${SCE_ORBIS_SDK_DIR:?Set SCE_ORBIS_SDK_DIR to your ORBIS SDK root}/host_tools/bin/orbis-clang++.exe"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OBJ="$HERE/obj"
 mkdir -p "$OBJ"

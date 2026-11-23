@@ -6,7 +6,7 @@
 # pool_offset for YOUR BO4 build, then list the scripts to inject.
 #
 # pool_offset = offset from game base to the ScriptParseTree XAssetPool struct.
-#   Reference BO4 value (shiversoftdev): 0x4A501C0  (verify for your version!)
+#   Reference BO4 value: 0x4A501C0  (verify for your version!)
 pool_offset=0x4A501C0
 
 # Each script block:

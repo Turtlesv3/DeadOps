@@ -437,7 +437,6 @@ static void scanMenuFolder(const char* folder, T7Mode mode) {
 static const char* kConfigFolders[] = {
     "/data/DeadOps/t7",
     "/data/t7",
-    "/data/T7 GSC Injector",
 };
 
 int reloadConfig() {

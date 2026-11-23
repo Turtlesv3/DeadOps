@@ -1,6 +1,6 @@
-# INFARCTED BO2 (V1.11) — analysis of `INFARCTED BO2 SPRX GAME VERSION (V1.11)`
+# INFARCTED BO2 (V1.11) — reference build analysis
 
-Source: `C:\Users\HP\Desktop\INFARCTED BO2 SPRX GAME VERSION (V1.11)`
+Analysis artifacts from an INFARCTED BO2 v1.11 build:
 - `PS4_Project8_BO2.sprx` — fake-signed SELF, 332,162 bytes
 - `PS4_Project8_BO2.elf` — extracted raw ELF (362,530 bytes) via ps4_unfself.py
 - `PS4_Project8_BO2.elf.c` — Hex-Rays decompilation, 54,605 lines, 241 `sub_` functions
@@ -19,7 +19,7 @@ qword_401370 = base + 3572880 = 0x400000 + 0x368490 = 0x768490
 ```
 Signature: `__fastcall (int localClientNum, const char* text, double)` —
 called as `Cbuf_AddText(0, "cg_fov %.0f\n", ...)`.
-**Note:** ConsoleWare uses RVA `0x368880` (runtime `0x768880`) — a *different*
+**Note:** The reference menu uses RVA `0x368880` (runtime `0x768880`) — a *different*
 build. Delta `0x3F0`. So Cbuf RVA is build-specific; ours uses `0x368880` for
 the TFM/CW 1.11 ZM build (verified working in the log).
 

@@ -110,7 +110,13 @@
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
-  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Label="UserMacros">
+    <!-- Set this per machine, or expose SCE_ORBIS_SDK_DIR in the environment. -->
+    <OrbisSdkRoot Condition="'$(OrbisSdkRoot)' == ''">$(SCE_ORBIS_SDK_DIR)</OrbisSdkRoot>
+  </PropertyGroup>
+  <Target Name="CheckOrbisSdkRoot" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(OrbisSdkRoot)' == ''" Text="Set OrbisSdkRoot (or SCE_ORBIS_SDK_DIR) to your ORBIS SDK root before building." />
+  </Target>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">
     <TargetExt>.prx</TargetExt>
     <IgnoreImportLibrary>false</IgnoreImportLibrary>
@@ -132,7 +138,7 @@
     </ClCompile>
     <Link>
       <AdditionalDependencies>liborbisrender.a;liborbisutil.a;libMinhook.a;fmtlib.a;libSceGnm.a;libSceGnmx.a;libSceGpuAddress.a;libSceGnf.a;libSceShaderBinary.a;libScePngDec_stub_weak.a;libSceJpegDec_stub_weak.a;libSceVideoOut_stub_weak.a;libSceGnmDriver_stub_weak.a;libScePad_stub_weak.a;libSceUserService_stub_weak.a;libSceAudioOut_stub_weak.a;libSceAudioIn_stub_weak.a;libSceHttp_stub_weak.a;libSceNet_stub_weak.a;libSceSysmodule_stub_weak.a;libSceAppContent_stub_weak.a;libSceRtc_stub_weak.a;libSceImeDialog_stub_weak.a;libSceSsl_stub_weak.a;libSceVoice_stub_weak.a;libSceNpWebApi_stub_weak.a;libSceNpAuth_stub_weak.a;libSceNpManager_stub_weak.a;libSceGameLiveStreaming_stub_weak.a;libSceDbg_stub_weak.a;libSceDbgVideoOut_stub_weak.a;libScePm4Dump.a;libkernel_gen_stub_weak.a;libkernel_sys_gen_stub_weak.a;libmdbg_syscore_gen_stub_weak.a;libmonosgen_gen_stub_weak.a;libSceAppInstUtil_gen_stub_weak.a;libSceAppMessaging_gen_stub_weak.a;libSceDipsw_gen_stub_weak.a;libSceHidControl_gen_stub_weak.a;libSceLibcInternal_gen_stub_weak.a;libSceLncUtil_gen_stub_weak.a;libSceNet_gen_stub_weak.a;libSceRegMgr_gen_stub_weak.a;libSceRtc_gen_stub_weak.a;libSceShellCoreUtil_gen_stub_weak.a;libSceShellUIUtil_gen_stub_weak.a;libSceSysCore_gen_stub_weak.a;libSceSysmodule_gen_stub_weak.a;libSceSystemService_gen_stub_weak.a;libSceSystemStateMgr_gen_stub_weak.a;libSceSysUtil_gen_stub_weak.a;libSceUserService_gen_stub_weak.a;libc_stub_weak.a;libkernel_stub_weak.a;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>$(ProjectDir)vendor\lib;C:\Program Files (x86)\SCE\ORBIS SDKs\12.000\target\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(ProjectDir)vendor\lib;$(OrbisSdkRoot)\target\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <Addressing>NonAslr</Addressing>
       <InfoStripping>StripSymsAndDebug</InfoStripping>
     </Link>
@@ -158,7 +164,7 @@ exit /b 0</Command>
     </ClCompile>
     <Link>
       <AdditionalDependencies>liborbisrender.a;liborbisutil.a;libMinhook.a;fmtlib.a;libSceGnm.a;libSceGnmx.a;libSceGpuAddress.a;libSceGnf.a;libSceShaderBinary.a;libScePngDec_stub_weak.a;libSceJpegDec_stub_weak.a;libSceVideoOut_stub_weak.a;libSceGnmDriver_stub_weak.a;libScePad_stub_weak.a;libSceUserService_stub_weak.a;libSceAudioOut_stub_weak.a;libSceAudioIn_stub_weak.a;libSceHttp_stub_weak.a;libSceNet_stub_weak.a;libSceSysmodule_stub_weak.a;libSceAppContent_stub_weak.a;libSceRtc_stub_weak.a;libSceImeDialog_stub_weak.a;libSceSsl_stub_weak.a;libSceVoice_stub_weak.a;libSceNpWebApi_stub_weak.a;libSceNpAuth_stub_weak.a;libSceNpManager_stub_weak.a;libSceGameLiveStreaming_stub_weak.a;libSceDbg_stub_weak.a;libSceDbgVideoOut_stub_weak.a;libScePm4Dump.a;libkernel_gen_stub_weak.a;libkernel_sys_gen_stub_weak.a;libmdbg_syscore_gen_stub_weak.a;libmonosgen_gen_stub_weak.a;libSceAppInstUtil_gen_stub_weak.a;libSceAppMessaging_gen_stub_weak.a;libSceDipsw_gen_stub_weak.a;libSceHidControl_gen_stub_weak.a;libSceLibcInternal_gen_stub_weak.a;libSceLncUtil_gen_stub_weak.a;libSceNet_gen_stub_weak.a;libSceRegMgr_gen_stub_weak.a;libSceRtc_gen_stub_weak.a;libSceShellCoreUtil_gen_stub_weak.a;libSceShellUIUtil_gen_stub_weak.a;libSceSysCore_gen_stub_weak.a;libSceSysmodule_gen_stub_weak.a;libSceSystemService_gen_stub_weak.a;libSceSystemStateMgr_gen_stub_weak.a;libSceSysUtil_gen_stub_weak.a;libSceUserService_gen_stub_weak.a;libc_stub_weak.a;libkernel_stub_weak.a;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>$(ProjectDir)vendor\lib;C:\Program Files (x86)\SCE\ORBIS SDKs\12.000\target\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(ProjectDir)vendor\lib;$(OrbisSdkRoot)\target\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <Addressing>NonAslr</Addressing>
       <InfoStripping>StripSymsAndDebug</InfoStripping>
     </Link>

@@ -52,7 +52,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <CppExceptions>true</CppExceptions>
       <CppLanguageStd>Cpp17</CppLanguageStd>
-      <AdditionalIncludeDirectories>C:\Users\HP\Documents\Default Project\DeadOps\source\vendor\stub\Include;C:\Users\HP\Documents\Default Project\DeadOps\source\vendor\include;C:\Users\HP\Documents\Default Project\DeadOps\source\vendor\minhook;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\stub\Include;$(ProjectDir)..\include;$(ProjectDir)..\minhook;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <PrecompiledHeader>Use</PrecompiledHeader>
     </ClCompile>
@@ -64,7 +64,7 @@
     <ClCompile>
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions);</PreprocessorDefinitions>
       <OptimizationLevel>Level2</OptimizationLevel>
-      <AdditionalIncludeDirectories>C:\Users\HP\Documents\Default Project\DeadOps\source\vendor\stub\Include;C:\Users\HP\Documents\Default Project\DeadOps\source\vendor\include;C:\Users\HP\Documents\Default Project\DeadOps\source\vendor\minhook;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\stub\Include;$(ProjectDir)..\include;$(ProjectDir)..\minhook;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <CppExceptions>true</CppExceptions>
       <CppLanguageStd>Cpp17</CppLanguageStd>
     </ClCompile>

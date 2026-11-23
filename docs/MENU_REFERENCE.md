@@ -195,5 +195,5 @@ MP gets Slow/Fast/Normal Speed and Earthquake in its Fun menu.
 2. Add its `action` string handling in `mm_select()`.
 3. Implement the behaviour in a new `mm_*` helper function.
 4. Add it to the table above and to the menu tree in this document.
-5. Recompile with `gsc-tool comp iw7 ps4 mag_menu.gsc`, run `verify_natives.py`,
+5. Recompile with an IW7-capable GSC compiler, run `verify_natives.py`,
    run `audit_menu.py`, then upload `mag_menu.gscbin`.

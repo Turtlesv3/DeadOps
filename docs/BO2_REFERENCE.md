@@ -1,9 +1,8 @@
-# BO2 Reference — learned from `libc.elf.c` (odyssey-t6 / ConsoleWare decompilation)
+# BO2 Reference — learned from a decompiled BO2 mod menu
 
-The decompiled file `C:\Users\HP\AppData\Local\Temp\opencode\libc.elf.c` is a Hex-Rays
-dump of the **ConsoleWare BO2 mod menu** ("OffHost Menu", source path
-`C:\Users\livef\Music\bo2\odyssey-t6`). ~401k lines, heavily stripped (19k `sub_`
-functions). The useful data is in its strings and its on-console diagnostic files.
+A Hex-Rays dump of a BO2 "OffHost Menu" build provided the offsets below.
+~401k lines, heavily stripped (19k `sub_` functions). The useful data is in
+its strings and its on-console diagnostic files.
 
 ## Runtime offsets (T6_ZM, base 0x400000) — from `/data/bo2_imgui_boot.txt`
 ```
@@ -61,4 +60,4 @@ the right and only solution for DLC.
 ## Development aids added to DeadOps
 - `resolveLibraryExport()` in `utilities.hpp/.cpp` — generic SPRX symbol resolver.
 - `dumpDiagnostics()` — writes `/data/DeadOps/diag.txt` with base, mode, hook
-  addresses, build date. Read it via FTP instead of attaching ps4debug.
+  addresses, build date. Read it via FTP instead of attaching a debugger.

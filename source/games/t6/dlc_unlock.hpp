@@ -3,9 +3,9 @@
 
 // Runtime DLC unlock for backported FPKG games.
 //
-// Mirrors idlesauce/ps4-eboot-dlc-patcher's dlcldr.prx: instead of patching the
-// eboot's import stubs, we detour the exported functions of libSceAppContent and
-// libSceNpEntitlementAccess at runtime so the game believes the Season Pass (and
+// Instead of patching the eboot's import stubs, we detour the exported
+// functions of libSceAppContent and libSceNpEntitlementAccess at runtime so
+// the game believes the Season Pass (and
 // any other queried add-cont) is owned and installed. The DLC map data is already
 // baked into the AIO base package; these are license-only (PS4AL) unlocks.
 namespace dlcunlock {

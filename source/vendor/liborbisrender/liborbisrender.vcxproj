@@ -46,13 +46,13 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">
-    <IncludePath>C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\StubMaker\Include;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\fmtlib\fmtlib;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\minhook\libMinhook;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\liborbisutil\liborbisutil\include;$(IncludePath)</IncludePath>
+    <IncludePath>$(ProjectDir)..\stub\Include;$(ProjectDir)..\include;$(ProjectDir)..\minhook;$(ProjectDir)..\liborbisutil\include;$(IncludePath)</IncludePath>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">
     <ClCompile>
       <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions);</PreprocessorDefinitions>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalIncludeDirectories>C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\StubMaker\Include;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\fmtlib\fmtlib;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\minhook\libMinhook;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\liborbisutil\liborbisutil\include;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\stub\Include;$(ProjectDir)..\include;$(ProjectDir)..\minhook;$(ProjectDir)..\liborbisutil\include;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <CppLanguageStd>Cpp17</CppLanguageStd>
       <CppExceptions>true</CppExceptions>
       <RuntimeTypeInfo>true</RuntimeTypeInfo>
@@ -68,7 +68,7 @@
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions);</PreprocessorDefinitions>
       <OptimizationLevel>Level2</OptimizationLevel>
       <CppLanguageStd>Cpp17</CppLanguageStd>
-      <AdditionalIncludeDirectories>C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\StubMaker\Include;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\fmtlib\fmtlib;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\minhook\libMinhook;C:\Users\HP\AppData\Local\Temp\opencode\liborbisrender\dependencies\liborbisutil\liborbisutil\include;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\stub\Include;$(ProjectDir)..\include;$(ProjectDir)..\minhook;$(ProjectDir)..\liborbisutil\include;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <CppExceptions>true</CppExceptions>
     </ClCompile>
   </ItemDefinitionGroup>

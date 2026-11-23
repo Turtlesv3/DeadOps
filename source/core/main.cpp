@@ -572,8 +572,8 @@ void* start_thread(void*) {
     }
 
     // Install DLC entitlement hooks so the game sees the Season Pass as owned.
-    // Hooks AppContent functions by direct symbol address (weak stubs resolve
-    // to the game's loaded libSceAppContent), mirroring dlcldr.prx.
+    // AppContent functions are hooked by direct symbol address; weak stubs
+    // resolve to the game's loaded libSceAppContent.
     if (isT6()) {
         dlcunlock::init();
     }

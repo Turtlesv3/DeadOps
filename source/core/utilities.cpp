@@ -19,9 +19,8 @@ uint64_t resolveLibraryExport(const char* sprxPath, const char* symbol) {
     return (uint64_t)(uintptr_t)addr;
 }
 
-// Dump a compact runtime snapshot to /data/DeadOps/diag.txt. Mirrors the
-// ConsoleWare "bo2_imgui_boot.txt" diagnostic idea — makes remote debugging
-// possible by just reading a file instead of attaching a debugger.
+// Dump a compact runtime snapshot to /data/DeadOps/diag.txt so state can be
+// checked by reading a file instead of attaching a debugger.
 void dumpDiagnostics() {
     int fd = sceKernelOpen("/data/DeadOps/diag.txt",
                            SCE_KERNEL_O_WRONLY | SCE_KERNEL_O_CREAT | SCE_KERNEL_O_TRUNC, 0777);

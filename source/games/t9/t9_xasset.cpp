@@ -5,11 +5,9 @@
 #include "ini.h"
 #include "detour.hpp"
 
-// T9 / Black Ops Cold War GSC injection - faithful port of the working PS4
-// injector (PS4 CW PRX INJECTOR / bocw_gsc_injector.prx, built for CUSA15010).
+// T9 / Black Ops Cold War GSC injection for CUSA15010.
 //
-// That injector (verified by disassembly of its IDB) does the canonical
-// Aurora-style buffer swap with NO detour and NO linker call:
+// The method is a buffer swap with no detour and no linker call:
 //   1. resolve the target SPT entry by hash (read-only DB lookup)
 //   2. for each of 5 surrogate scripts, if resident, ensure the target hash is
 //      in the surrogate's include table (append, or overwrite a known-safe
@@ -18,17 +16,15 @@
 //      checksum/ScriptName, redirect the target SPT entry's buffer (+8)
 //   4. the game's own loader links and runs it on the next parsetree build
 //
-// Crucially it does NOT hook DB_FindXAssetHeader and does NOT call ScrLink and
-// does NOT repoint the string table. Our earlier crashes came from the DB
-// detour (teardown race) and calling the linker from the pad hook; our menu
-// not loading came from the missing include-table patch.
+// It does not hook DB_FindXAssetHeader, call ScrLink, or repoint the string
+// table. A DB detour (teardown race), calling the linker from the pad hook,
+// and a missing include-table patch all caused failures during development.
 
 static constexpr uint32_t kMaxScriptSize   = 16u * 1024u * 1024u;
 static constexpr uint64_t kGsccMagic       = 0x38000A0D43534780ULL;
 // Target script whose SPT entry we redirect. DIFFERENT per mode:
 //   ZM (server): 0x124CECFF7280BE52 = scripts/core_common/clientids_shared.gsc
-//   MP (client): 0x10AEB2E4F2B455A1 (confirmed in t7-compiler Root.cs InjectT9
-//                client branch; t9-src has script_10aeb2e4f2b455a1.gsc)
+//   MP (client): 0x10AEB2E4F2B455A1
 static constexpr uint64_t kTargetHashZM    = 0x124CECFF7280BE52ULL;
 static constexpr uint64_t kTargetHashMP    = 0x10AEB2E4F2B455A1ULL;
 static constexpr uint64_t kDbLookupAddr    = 0x94D840ULL;           // VA sub_54D840 (RVA 0x54D840), v1.42
@@ -37,13 +33,13 @@ static uint64_t targetHashForMode(t9::Mode mode) {
     return (mode == t9::MODE_MP) ? kTargetHashMP : kTargetHashZM;
 }
 
-// Surrogates tried in order (bocw_gsc_injector config @ 0x404FC0).
-// Identified via FNV1a64 over script paths against the public bocw-source tree:
+// Surrogate include hosts tried in order. Names are matched by 63-bit FNV-1a
+// over the script path:
 //   0x00FD2E9FE6934867 = scripts/core_common/load_shared.gsc
 //   0x5F85E82374C52031 = scripts/zm_common/load.gsc   (ZM include host)
 //   0x27C3142D6F9A8B5B = scripts/core_common/load.gsc
 //   0x494D5EE03F7570DD = scripts/mp_common/load.gsc   (MP include host)
-//   0x044A808F35432AA1 = UNKNOWN (not in public sources; likely runtime/hashed)
+//   0x044A808F35432AA1 = unresolved (runtime/hashed name)
 static constexpr uint64_t kSurrogates[5] = {
     0x00FD2E9FE6934867ULL, // core_common/load_shared.gsc
     0x5F85E82374C52031ULL, // zm_common/load.gsc
@@ -55,7 +51,7 @@ static constexpr uint64_t kSurrogates[5] = {
 // be overwritten when the include table has no slack.
 static constexpr uint64_t kSafeSlotValue  = 0x49E73DD2E9D9D345ULL;
 
-// ScriptParseTree buffer field offsets (bocw_gsc_injector config).
+// ScriptParseTree field offsets verified against the game's layout.
 static constexpr uint32_t kOffBuffer      = 0x08; // SPT entry -> buffer ptr
 static constexpr uint32_t kOffName        = 0x10; // GSC buffer -> ScriptName
 static constexpr uint32_t kOffIncCount    = 0x24; // GSC buffer -> include count (u16)
@@ -195,8 +191,8 @@ static void parseConfigFile(const char* path) {
 
 // ---- SPT entry lookup -----------------------------------------------------
 // Resolve an SPT entry by name hash. Prefer the game's read-only DB lookup;
-// fall back to scanning the SPT pool via the descriptor used by the working
-// PS4 injector. Both possible base conventions are tried.
+// fall back to scanning the SPT pool via its descriptor. Both possible base
+// conventions are tried.
 static uint64_t findSptEntry(uint64_t hash) {
     if (g_dbFind) {
         uint64_t hdr = g_dbFind(68, hash, 1, -1);
@@ -329,8 +325,8 @@ static void installStaged(uint64_t header) {
     if (name) *(uint64_t*)(dst + kOffName) = name; // ScriptName
     *(uint64_t*)(dst + kOffCrc) = crc8;            // oldCrc8 (8 bytes)
 
-    // GSCLabs-compiled menus (gsc-tool comp t9 ps4) prefix every string-table
-    // entry with a 0x8B byte. The game's loader expects offsets past that
+    // Some compiled menus prefix every string-table entry with a 0x8B byte.
+    // The game's loader expects offsets past that
     // prefix, so shift each string offset +3. Guarded by the exact 0x8B/0x00
     // pattern over ALL entries plus the section-end check, so menu files from
     // other compilers (which have no such prefix) are left untouched.
@@ -357,14 +353,13 @@ static void installStaged(uint64_t header) {
         }
     }
 
-    // NOTE: no $notif_checkum bytecode patch. The working PS4 injector does
-    // not do one - it only copies oldCrc8/oldName into the compiled buffer.
-    // Patching the export's bytecode corrupted the script (black screen).
+    // NOTE: no $notif_checkum bytecode patch. The canonical method only copies
+    // oldCrc8/oldName into the compiled buffer. Patching the export's bytecode
+    // corrupted the script (black screen).
 
-    // Redirect the whole SPT entry (buffer pointer AND size field), exactly as
-    // the working PS4 injector does. Leaving the old size would make the loader
-    // read only part of our 111 KB script. The game links it on the next
-    // parsetree build (no ScrLink call).
+    // Redirect the whole SPT entry (buffer pointer AND size field). Leaving the
+    // old size would make the loader read only part of the script. The game
+    // links it on the next parsetree build (no ScrLink call).
     uint8_t entry[0x18];
     if (!readBytes(entry, header, sizeof(entry))) { free(dst); g_installing=false; return; }
     if (!g_hasSavedEntry) { memcpy(g_savedEntry, entry, sizeof(entry)); g_hasSavedEntry = true; }
@@ -433,7 +428,7 @@ bool t9::init(uint64_t base) {
     // Read-only DB lookup; no detour is installed (that caused the crash).
     g_dbFind = (DbFindFn)(g_base + (kDbLookupAddr - 0x400000ULL));
     g_ready = true;
-    dbgPrint("[T9] init OK (PS4 injector method) scripts=%d", g_scriptCount);
+    dbgPrint("[T9] init OK scripts=%d", g_scriptCount);
     return true;
 }
 

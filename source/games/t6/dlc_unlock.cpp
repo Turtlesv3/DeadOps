@@ -7,10 +7,9 @@
 // ---------------------------------------------------------------------------
 // Runtime DLC unlock for backported FPKG games.
 //
-// Mirrors idlesauce/ps4-eboot-dlc-patcher's dlcldr.prx. We detour the AppContent
-// functions by taking their symbol address directly (weak stubs in
-// libSceAppContent_stub_weak.a resolve to the game's loaded libSceAppContent at
-// load time — same mechanism as the working scePadReadState hook). The game then
+// We detour the AppContent functions by taking their symbol address directly.
+// Weak stubs in libSceAppContent_stub_weak.a resolve to the game's loaded
+// libSceAppContent at load time, the same way as the pad hook. The game then
 // sees our DLCs as owned/installed and mounts them from the base package.
 // ---------------------------------------------------------------------------
 

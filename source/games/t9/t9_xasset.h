@@ -7,7 +7,7 @@
 // version-specific. The compiled menu is selected with `file.data` in
 // /data/DeadOps/t9/t9_offsets.ini (falls back to scanning /data/DeadOps/t9/{zm,mp}).
 //
-// Compiled menus are .gscc files (gsc-tool: `comp t9 ps4`).
+// Compiled menus are .gscc files produced by a T9-capable GSC compiler.
 
 namespace t9 {
 

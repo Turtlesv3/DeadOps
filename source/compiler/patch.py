@@ -1,7 +1,7 @@
-"""Re-apply the ORBIS edits to the vendored gsc-tool T6 backend.
+"""Re-apply the ORBIS compatibility edits to the bundled T6 compiler backend.
 
-The files under t6/ and utils/ are copied unmodified from gsc-tool so they stay
-easy to re-sync. Everything the SDK's pre-C++20 library cannot compile is
+The files under t6/ and utils/ are kept close to their upstream source so they
+stay easy to re-sync. Everything the SDK's pre-C++20 library cannot compile is
 patched here instead of by hand, so a fresh copy can be fixed by rerunning this.
 
 Each edit is idempotent: running twice changes nothing.

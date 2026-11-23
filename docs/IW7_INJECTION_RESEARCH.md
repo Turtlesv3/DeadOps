@@ -3,14 +3,11 @@
 All-in-one injection from DeadOps.sprx (no PC-side injector required). Works on
 all five Zombies maps. Confirmed on-console 2026-11-20.
 
-## How it works (recovered by MITM-ing the MAG injector's RPC traffic)
+## How it works
 
-The MAG injector is a PC tool talking to ps4debug, but its addresses are real
-game addresses, so the mechanism was recovered by proxying port 744 and
-decoding every RPC packet. The key discovery: **MAG does not patch the real
-asset struct**. It intercepts the asset-lookup call site and returns a *fake
-asset header* pointing at our injected bytecode. Patching the real asset never
-worked — that was the dead end.
+The real asset struct is never patched. Instead, the asset-lookup call site is
+intercepted and returns a *fake asset header* pointing at our injected bytecode.
+Patching the real asset directly never worked — that was the dead end.
 
 ### Addresses (CUSA04762 / IW 1.25, dump VA base 0x400000, runtime slide normally 0)
 
@@ -25,7 +22,7 @@ worked — that was the dead end.
 | Fake-header block | `0x8000` (mmap MAP_FIXED, 128 KB) |
 | Bytecode staging | `0x1A1AFF8000` (mmap MAP_FIXED, 16 KB) |
 
-### The detour (disassembled from MAG's detour bytes at 0x8080)
+### The detour (at 0x8080)
 
 ```
 call  <real 0xF39B40>          ; do the real lookup
@@ -58,10 +55,9 @@ low-address abs-jmp trampoline at `0x8080`.
 | +0x180 | compressed menu buffer | gscbin compressed section |
 | +0x1480 | master bytecode copy | 14206 bytes (re-copied each load) |
 
-The two HUD helpers (extracted byte-for-byte from MAG's block) plus 7 NOP
-patches and 2 jump patches are MAG's "Textes IW" / stats fixes. They are applied
-as 9 extra patches and restored on unload. They make custom in-match text labels
-(name/design) render fully.
+The two HUD helpers plus 7 NOP patches and 2 jump patches are text/stats fixes.
+They are applied as 9 extra patches and restored on unload. They make custom
+in-match text labels (name/design) render fully.
 
 ## Precaches: detected dynamically by signature, not hardcoded
 
@@ -104,7 +100,7 @@ generally NOT in the asset table, which is why path-hash lookups fail.
 `unapply()` restores the original `E8 8F 81 DB FF` call bytes (hardcoded, since
 a stale hook must never be recorded as "original"), restores all 9 extra
 patches, and frees the slot. Effect takes hold the next match (a parsed GSC
-script cannot be un-parsed mid-match) — same as MAG's Retrait.
+script cannot be un-parsed mid-match).
 
 ## Status
 

@@ -184,7 +184,7 @@ bool console::exec(const char* cmd) {
 
 // ---------------------------------------------------------------------------
 // Game-specific feature sets. The Tools tab auto-switches by detected game.
-// Commands are modeled on ConsoleWare BO2 (from the captured account log).
+// Commands are the in-game console names exposed by each title.
 // ---------------------------------------------------------------------------
 struct Feature { const char* name; const char* cmds; };
 

@@ -8,10 +8,22 @@ For T7/BO3 and T8/BO4 you must supply **already-compiled** `.gsc`/`.gscc` files 
 
 ---
 
+## Building from source
+
+Open `source/DeadOps.sln` with the ORBIS SDK installed. No paths are baked in:
+
+- Set `SCE_ORBIS_SDK_DIR` to your SDK root, or set the MSBuild property `OrbisSdkRoot` in a local user property sheet. The build stops with a clear message if neither is set.
+- `source/compiler/build.sh` also reads `SCE_ORBIS_SDK_DIR`.
+- Upload after build is opt-in: set `DEADOPS_PS4_HOST` (optionally `DEADOPS_PS4_HOST2`, `DEADOPS_PS4_FTP_PORT`) to enable the post-build FTP step.
+
+The post-build step always signs the PRX into `DeadOps.sprx`; only the upload is conditional.
+
+---
+
 ## Setup
 
 1. Copy `DeadOps.sprx` to `/data/DeadOps/` on your console.
-2. Load `DeadOps.sprx` into the game however you wish. (NexusFramework)
+2. Load `DeadOps.sprx` into the game with your preferred SPRX loader.
 3. Place your script in the folder for the current game. (See the table below)
 4. Start a match. (**You can just edit and reload the match with changes at any time**)
 
@@ -84,21 +96,21 @@ DeadOps now reads your game's `TITLE_ID` from `/app0/sce_sys/param.sfo` to detec
 If your region uses a different title ID, add the prefix to `detectGameByTitleId()` in `source/core/utilities.cpp`.
 
 ## T7 / Black Ops III notes
-- T7 injection uses the **proven single-slot method** from `0x1496FD0/T7-GSC-Injector` (`source/games/t7/t7_spt.cpp` + `source/platform/goldhen.cpp`). The compiled GSC's buffer pointer is written into the `ScriptParseTree` struct at `base + 0x547EEF0` using GoldHEN's privileged `sys_sdk_proc_rw` syscall (FORCE_W) — no `DB_FindXAssetHeader` detour, no SPT pool scan, no code patches, no mprotect. This is confirmed working on **BO3 1.33** on any JB firmware.
+- T7 injection uses the single-slot method (`source/games/t7/t7_spt.cpp` + `source/platform/goldhen.cpp`). The compiled GSC's buffer pointer is written into the `ScriptParseTree` struct at `base + 0x547EEF0` using privileged `proc_rw` (FORCE_W) — no `DB_FindXAssetHeader` detour, no SPT pool scan, no code patches, no mprotect. This is confirmed working on **BO3 1.33** on any JB firmware.
 - The slot address is build-specific. Add `slot=0x<absolute>` to `/data/DeadOps/t7/inject.conf` if the default `0x547EEF0` does not resolve on your build; the menu logs `slot not found` until the game has loaded its scripts and the slot populates.
 - The original buffer's CRC32 (at buffer `+0x08`) is copied into the override so BO3 accepts it.
 - The base address comes from GoldHEN's `sys_sdk_proc_info` (syscall 500) with a virtual-query fallback.
 - Only **pre-compiled** T7 `.gsc` / `.gscc` files are supported; source compilation requires a T7 GSC compiler backend (not included).
 
 ## T8 / Black Ops 4 notes
-- T8 uses the **ScriptParseTree XAsset pool** approach (`source/games/t8/t8_xasset.cpp`), based on `shiversoftdev/t7-ps4-injector`. It finds the pool, matches scripts by their **64-bit name hash**, and swaps the buffer pointer via GoldHEN `proc_rw` (FORCE_W).
+- T8 uses the **ScriptParseTree XAsset pool** approach (`source/games/t8/t8_xasset.cpp`). It finds the pool, matches scripts by their **64-bit name hash**, and swaps the buffer pointer via privileged `proc_rw` (FORCE_W).
 - Config: `/data/DeadOps/t8/t8_offsets.ini` (see `config/t8_offsets.ini.example`). Set `pool_offset` for your BO4 version (default `0x4A501C0`), and list scripts with `name`, `hash` (or `index`), and `file.data`.
 - BO4 offsets are **version-specific and unverified** — you'll need the correct `pool_offset` and target name hashes for your executable (XAsset/opcode dump tools can list hash→name pairs).
 - Only **pre-compiled** `.gscc` files are supported.
 
 ## T9 / Black Ops Cold War notes (CUSA15010)
 - T9 uses the same **ScriptParseTree XAsset pool** approach as T8 (`source/games/t9/t9_xasset.cpp`): runtime pool resolution (config `pool_offset` or a sigscan for `g_assetPools` -> pool index 68) + FNV-1a 63-bit name-hash matching + GoldHEN `proc_rw` buffer swap.
-- Compiled menus are **`.gscc`** files: `gsc-tool comp t9 ps4 mag_menu.gsc`. gsc-tool supports T9 retail VM 0x38 on PS4. Per-mode folders mirror IW7/t7: drop `.gscc` files in `/data/DeadOps/t9/zm/` and `/data/DeadOps/t9/mp/` — they're auto-listed in the menu.
+- Compiled menus are **`.gscc`** files (T9 retail VM 0x38). Per-mode folders mirror IW7/t7: drop `.gscc` files in `/data/DeadOps/t9/zm/` and `/data/DeadOps/t9/mp/` — they're auto-listed in the menu.
 - Config: `/data/DeadOps/t9/t9_offsets.ini` (see `config/t9_offsets.ini.example`). Set `zm_hook_hash` / `mp_hook_hash` to the FNV-1a 63 hash of a stock hook script (e.g. `scripts\zm_common\load.gsc` for ZM), or use an explicit `hash`/`index` block.
 - Recommended hook points (from community T9 tools): ZM `scripts\zm_common\load.gsc`, MP `scripts\mp_common\bb.gsc`, Frontend `scripts\core_common\load_shared.gsc`.
 - **Offsets/hashes are version-specific and unverified on console** — you may need the correct `pool_offset` and target hash for CUSA15010 v1.27/1.41. Only pre-compiled `.gscc` menus are supported (no on-console T9 compiler).
@@ -109,7 +121,7 @@ On T7, the game has a **single** ScriptParseTree injection slot. Each `name=` + 
 - `name` = display name for the in-game menu
 - `file.data` = your compiled `.gsc`/`.gscc` file
 
-The primary config path is `/data/DeadOps/t7/inject.conf` (aliases `/data/t7` and `/data/T7 GSC Injector` also work). One folder serves all modes.
+The primary config path is `/data/DeadOps/t7/inject.conf` (alias `/data/t7` also works). One folder serves all modes.
 
 Example:
 ```ini
