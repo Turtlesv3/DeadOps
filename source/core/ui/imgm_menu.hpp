@@ -16,6 +16,7 @@
 #include "../log.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <string>
 
 namespace deadops_ui {
@@ -112,6 +113,78 @@ inline void applyPalette() {
     c.ToggleOff = pc(ColorRole::ToggleOff).pack();
 }
 
+class ImmmActionValue : public C_ImMMenuItemValue {
+public:
+    std::function<void()> onEnter;
+    std::function<void(int)> onSide;
+    ImmmActionValue(const char* name, const char* value,
+                    std::function<void()> enter, std::function<void(int)> side)
+        : C_ImMMenuItemValue(name, value), onEnter(std::move(enter)), onSide(std::move(side)) {}
+    void Interaction() override { if (onEnter) onEnter(); }
+    bool SideInteraction(int dir) override { if (onSide) onSide(dir); return true; }
+};
+
+class ImmmActionCheckbox : public C_ImMMenuItemCheckbox {
+public:
+    std::function<void()> onEnter;
+    ImmmActionCheckbox(const char* name, bool* value, std::function<void()> enter)
+        : C_ImMMenuItemCheckbox(name, value), onEnter(std::move(enter)) {}
+    void Interaction() override { if (onEnter) onEnter(); }
+};
+
+class ImmmActionSection : public C_ImMMenuItem {
+public:
+    std::function<void()> onEnter;
+    explicit ImmmActionSection(const char* name, std::function<void()> enter)
+        : C_ImMMenuItem(eImMMenuItemType_Section, name), onEnter(std::move(enter)) {}
+    void Interaction() override { if (onEnter) onEnter(); }
+};
+
+// Feed the already-queued pad edges into ImGuiMMenu's own Input_t. Native key
+// polling stays off; the pad hook is still the only source of gamepad input.
+inline void pumpMenuInput() {
+    auto& in = g_menu.Input;
+    int dy = 0, dx = 0;
+    if (g_pending[0].exchange(false)) --dy;
+    if (g_pending[1].exchange(false)) ++dy;
+    if (g_pending[2].exchange(false)) --dx;
+    if (g_pending[3].exchange(false)) ++dx;
+    const bool select = g_pending[4].exchange(false);
+    const bool back = g_pending[5].exchange(false);
+
+    if (dy < 0) in.SelectUp();
+    else if (dy > 0) in.SelectDown();
+    if (dx) in.m_SelectLeftRight = (char)dx;
+    if (select) in.m_SelectInteraction = true;
+
+    static float waitV = 0.f, waitH = 0.f;
+    const float dt = ImGui::GetIO().DeltaTime;
+    const int hv = (g_held[1].load() ? 1 : 0) - (g_held[0].load() ? 1 : 0);
+    const int hh = (g_held[3].load() ? 1 : 0) - (g_held[2].load() ? 1 : 0);
+    if (!dy && hv) { waitV -= dt; if (waitV <= 0.f) { in.m_SelectUpDown = (char)hv; waitV = g_repeatInterval; } }
+    else waitV = g_repeatInitial;
+    if (!dx && hh) { waitH -= dt; if (waitH <= 0.f) { in.m_SelectLeftRight = (char)hh; waitH = g_repeatInterval; } }
+    else waitH = g_repeatInitial;
+
+    if (back) popMenu(); // CIRCLE stays DeadOps-owned
+}
+
+// After End() has moved the base selection, mirror it into the DeadOps menu
+// so config/option actions keep working next frame.
+inline void syncSelectionFromBase() {
+    if (g_menu.Item.m_Selected < 0) return;
+    const auto& opts = currentMenu().options();
+    int selectable = 0;
+    for (std::size_t i = 0; i < opts.size(); ++i) {
+        if (!opts[i] || opts[i]->type() == eOptionTypes::Break) continue;
+        if (selectable == g_menu.Item.m_Selected) {
+            currentMenu().setCurrent(i);
+            return;
+        }
+        ++selectable;
+    }
+}
+
 inline void addRows() {
     currentMenu().once(); // lazily-built submenus must exist before we read options
     auto& items = g_menu.Item;
@@ -119,28 +192,36 @@ inline void addRows() {
     for (const auto& opt : options) {
         if (!opt) continue;
         const std::string name = opt->name();
-        bool added = true;
         switch (opt->type()) {
             case eOptionTypes::Break:
                 items.AddSeparator(name.c_str());
                 break;
             case eOptionTypes::Submenu:
-                items.AddSection(name.c_str());
+                items.AddNewItem(new ImmmActionSection(
+                    name.c_str(), [opt] { opt->action(eActionType::Enter); }));
                 break;
             case eOptionTypes::Toggle: {
                 bool* value = opt->toggleValuePtr();
-                if (value) items.AddCheckbox(name.c_str(), value);
-                else items.AddText(name.c_str());
+                if (value) {
+                    items.AddNewItem(new ImmmActionCheckbox(
+                        name.c_str(), value, [opt] { opt->action(eActionType::Enter); }));
+                } else {
+                    items.AddNewItem(new ImmmActionValue(
+                        name.c_str(), "", [opt] { opt->action(eActionType::Enter); }, nullptr));
+                }
                 break;
             }
             default: {
                 const std::string value = opt->valueText();
-                if (value.empty()) items.AddText(name.c_str());
-                else items.AddNewItem(new C_ImMMenuItemValue(name.c_str(), value.c_str()));
+                items.AddNewItem(new ImmmActionValue(
+                    name.c_str(), value.c_str(),
+                    [opt] { opt->action(eActionType::Enter); },
+                    [opt](int dir) {
+                        opt->action(dir < 0 ? eActionType::Left : eActionType::Right);
+                    }));
                 break;
             }
         }
-        (void)added;
         items.SetDescription(opt->description());
     }
     items.m_Selected = std::clamp<int>((int)currentMenu().selectableIndex() - 1, 0,
@@ -195,7 +276,7 @@ inline const char* runtimeLabel() {
 }
 
 inline void draw() {
-    deadops_ui::tickUIState();
+    deadops_ui::tickUIState(false); // ImMMenu owns navigation now
     // Re-scan the script folders while the menu is open so new/edited .gsc
     // files show up without a plugin reload.
     if (g_open) {
@@ -206,7 +287,9 @@ inline void draw() {
             s_nextRefreshUs = now + 1000000ULL;
         }
     }
-    if (!stackValid()) {
+    // The stack is preserved across close now, so visibility must check the
+    // open flag as well - otherwise the menu keeps rendering while hidden.
+    if (!g_open || !stackValid()) {
         g_menuVisible = false;
         drawToastsSafe();
         return;
@@ -233,6 +316,7 @@ inline void draw() {
     g_menu.SetHeaderText(BRAND);
     g_menu.SetTitleText(menu.name());
     g_menu.SetFooterText(runtimeLabel());
+    pumpMenuInput();
 
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
     const ImVec2 lo(g_menu.m_Pos.x * disp.x, g_menu.m_Pos.y * disp.y);
@@ -254,6 +338,7 @@ inline void draw() {
         }
     }
     g_menu.End();
+    syncSelectionFromBase();
 
     fg->PopClipRect();
     publishMenuBounds(lo.y);

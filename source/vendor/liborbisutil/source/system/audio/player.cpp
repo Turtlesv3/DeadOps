@@ -497,20 +497,23 @@ namespace liborbisutil
 				}
 			}
 
-			main_handle = sceAudioOutOpen(SCE_USER_SERVICE_USER_ID_SYSTEM, SCE_AUDIO_OUT_PORT_TYPE_MAIN,
-				0, 256, /*48000*/48000, SCE_AUDIO_OUT_PARAM_FORMAT_S16_STEREO);
-			if (main_handle < 0)
-			{
-				LOG_ERROR("sceAudioOutOpen main failed: 0x%08X\n", main_handle);
-
-				main_handle = sceAudioOutOpen(currentUserID, SCE_AUDIO_OUT_PORT_TYPE_BGM,
-					0, 256, 48000, SCE_AUDIO_OUT_PARAM_FORMAT_FLOAT_8CH);
-				if (main_handle < 0)
-				{
-					LOG_ERROR("sceAudioOutOpen bgm failed: 0x%08X\n", main_handle);
-					return false;
-				}
+			// A game usually owns the MAIN port. Try every port/format that can
+			// carry our stereo SFX before giving up - audio is optional, so a
+			// failure here must never stop the overlay.
+			struct PortAttempt { SceUserServiceUserId user; int type; uint32_t param; const char* name; };
+			static const PortAttempt kAttempts[] = {
+				{ SCE_USER_SERVICE_USER_ID_SYSTEM, SCE_AUDIO_OUT_PORT_TYPE_MAIN,  SCE_AUDIO_OUT_PARAM_FORMAT_S16_STEREO, "main" },
+				{ currentUserID,                   SCE_AUDIO_OUT_PORT_TYPE_BGM,   SCE_AUDIO_OUT_PARAM_FORMAT_S16_STEREO, "bgm" },
+				{ currentUserID,                   SCE_AUDIO_OUT_PORT_TYPE_AUX,   SCE_AUDIO_OUT_PARAM_FORMAT_S16_STEREO, "aux" },
+				{ SCE_USER_SERVICE_USER_ID_SYSTEM, SCE_AUDIO_OUT_PORT_TYPE_BGM,   SCE_AUDIO_OUT_PARAM_FORMAT_S16_STEREO, "bgm-system" },
+			};
+			main_handle = -1;
+			for (const auto& attempt : kAttempts) {
+				main_handle = sceAudioOutOpen(attempt.user, attempt.type, 0, 256, 48000, attempt.param);
+				if (main_handle >= 0) break;
+				LOG_ERROR("sceAudioOutOpen %s failed: 0x%08X\n", attempt.name, main_handle);
 			}
+			if (main_handle < 0) return false;
 
 
 			if (flags & pad)

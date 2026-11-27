@@ -1022,6 +1022,35 @@ public:
 			}
 		}
 
+		// Input dispatch. Native polling and the ImGui InputText/keybind popups
+		// stay disabled on ORBIS; DeadOps pumps these fields from the pad hook.
+		if (!Input.BlockedByItem())
+		{
+			if (Input.m_SelectUpDown != 0)
+			{
+				Item.Update(static_cast<int>(Input.m_SelectUpDown));
+				ItemNameScroll.Reset(m_CurrentTime, (IMMENU_ITEM_NAME_SCROLL_WAIT_TIME * 0.5));
+				Input.m_SelectUpDown = 0;
+			}
+
+			if (Input.m_SelectLeftRight != 0)
+			{
+				if (Item.IsSelectedValid()) Item.UpdateSideInteraction(static_cast<int>(Input.m_SelectLeftRight));
+				Input.m_SelectLeftRight = 0;
+			}
+
+			if (Input.m_SelectInteraction)
+			{
+				if (Item.IsSelectedValid())
+				{
+					Item.m_Interacted = Item.m_Selected;
+					Item.UpdateInteraction();
+				}
+				Input.m_SelectInteraction = false;
+			}
+			else Item.m_Interacted = -1;
+		}
+
 		Item.CleanUp();
 	}
 };

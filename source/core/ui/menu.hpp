@@ -477,6 +477,7 @@ inline std::once_flag g_initOnce;
 inline void ensureInitialized() { std::call_once(g_initOnce, [] { initialize(); }); }
 
 inline bool g_open = false;
+inline bool g_preserveStack = false; // keep submenu position across a close/reopen
 inline bool g_pushMenu = false;
 inline submenu g_menu{"Home"};
 inline std::stack<submenu> g_menus;
@@ -515,23 +516,31 @@ inline std::atomic<bool> g_pending[6];
 inline std::atomic<bool> g_held[4];
 
 // Shared per-frame state/input tick for both the native and Aera layouts.
-inline void tickUIState() {
+inline void tickUIState(bool processInput = true) {
     // Apply open/close requests here, on the render thread. Doing this in
     // setOpen() from the pad hook raced push/pop on g_menus and g_open.
     const int req = g_openRequest.exchange(0, std::memory_order_acq_rel);
     if (req != 0) ensureInitialized();
     if (req == 1) {
-        if (!g_open) { rebuild(); g_open = true; }
+        if (!g_open) {
+            // Reopening after a keybind close returns to the same submenu and
+            // cursor instead of rebuilding from the root.
+            if (!(g_preserveStack && stackValid())) rebuild();
+            g_preserveStack = false;
+            g_open = true;
+        }
     } else if (req == 2) {
         g_open = false;
+        g_preserveStack = stackValid();
+        g_pushMenu = false;
         for (auto& p : g_pending) p.store(false);
-        resetState();
+        // Keep the stack intact; reopen restores where the user left off.
     }
     if (!g_open || !stackValid()) return;
     if (g_pushMenu) { g_menus.push(g_menu); g_pushMenu = false; }
     if (g_rebuildPending) { g_rebuildPending = false; rebuild(); }
     if (!g_open || !stackValid()) return;
-    consumeInput();
+    if (processInput) consumeInput();
     if (g_rebuildPending) { g_rebuildPending = false; rebuild(); }
 }
 
