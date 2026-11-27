@@ -744,10 +744,12 @@ public:
         const float sx = g_pos.x + g_width - g_width * 0.03f - sw;
         drawing::rectangle(ImVec2(sx, ty), ImVec2(sw, sw),
                            deadops_ui::paletteColor((deadops_ui::ColorRole)slot));
+        // Right justification adds wrap/padding to the anchor; subtract it so
+        // the label lands inside the panel instead of past the swatch.
         drawing::text(g_options.m_font, label,
-                      ImVec2(sx - g_width * 0.02f, ty), g_options.m_textSize,
-                      g_options.text(selected), eJustify::Right,
-                      g_options.m_padding, g_width);
+                      ImVec2(sx - g_width * 0.02f - g_width / g_options.m_padding, ty),
+                      g_options.m_textSize, g_options.text(selected),
+                      eJustify::Right, g_options.m_padding, g_width);
         g_base = before + g_options.m_size;
     }
     void action(eActionType type) override {
