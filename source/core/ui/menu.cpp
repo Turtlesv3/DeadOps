@@ -74,6 +74,7 @@ void buildConfig(submenu& menu) {
     });
     menu.add<aera::aeraOption>("RESET TO DEFAULTS", "Restore defaults.", [] {
         overlay::configResetUnlocked();
+        overlay::saveConfig();
         g_rebuildPending = true;
         toast("Defaults restored", toastInfo(), 2.0f);
     });

@@ -177,7 +177,7 @@ inline float g_fontScale = 1.0f;
 inline float g_uiOpacity = 1.0f;
 inline float g_repeatInitial = 0.25f;
 inline float g_repeatInterval = 0.05f;
-inline std::function<void(float&, float, float)> g_numberEditHook;
+inline std::function<bool(float&, float, float)> g_numberEditHook;
 inline float g_base = 0.0f;
 
 // ---- Drawing primitives --------------------------------------------------
@@ -282,7 +282,7 @@ public:
             const ImVec2 display = ImGui::GetIO().DisplaySize;
             const float scale = std::clamp(display.y / 1080.0f, 0.65f, 2.0f);
             text(fontAt(0), 16.0f * scale, noOptions,
-                 ImVec2(display.x * g_guiStyle.posX, g_base), g_uiText);
+                 ImVec2(display.x * g_guiStyle.posX, g_base), paletteColor(ColorRole::RowText));
             g_base += display.y * g_guiStyle.optionSize;
             return;
         }

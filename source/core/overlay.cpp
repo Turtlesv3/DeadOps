@@ -51,12 +51,12 @@ static std::shared_ptr<liborbisutil::audio::track> g_sfxOpen;
 static std::shared_ptr<liborbisutil::audio::track> g_sfxClose;
 
 // Native PS4 on-screen keyboard for editable number rows.
-static void aeraNumberEdit(float& value, float min, float max) {
+static bool aeraNumberEdit(float& value, float min, float max) {
     static wchar_t buffer[64];
     swprintf(buffer, 64, L"%.2f", value);
     if (sceSysmoduleLoadModule(SCE_SYSMODULE_IME_DIALOG) < 0 &&
         sceSysmoduleIsLoaded(SCE_SYSMODULE_IME_DIALOG) != SCE_SYSMODULE_LOADED)
-        return;
+        return false;
 
     SceUserServiceUserId uid = SCE_USER_SERVICE_USER_ID_INVALID;
     sceUserServiceGetInitialUser(&uid);
@@ -71,7 +71,7 @@ static void aeraNumberEdit(float& value, float min, float max) {
     param.title = L"Value";
     param.placeholder = L"Enter number";
 
-    if (sceImeDialogInit(&param, nullptr) != 0) return;
+    if (sceImeDialogInit(&param, nullptr) != 0) return false;
     for (int i = 0; i < 3000 &&
          sceImeDialogGetStatus() == SCE_IME_DIALOG_STATUS_RUNNING; ++i)
         sceKernelUsleep(10000); // up to 30 s, off the render hot path
@@ -80,8 +80,11 @@ static void aeraNumberEdit(float& value, float min, float max) {
         result.endstatus == SCE_IME_DIALOG_END_STATUS_OK) {
         const double parsed = wcstod(buffer, nullptr);
         value = std::clamp((float)parsed, min, max);
+        sceImeDialogTerm();
+        return true;
     }
     sceImeDialogTerm();
+    return false;
 }
 
 static void aeraSound(const deadops_ui::aera::soundData& s) {
@@ -751,6 +754,22 @@ void configOptionAdjustUnlocked(int i, int d) {
             break;
         case CFG_RESET:
             fov::unlock();
+            {
+                static const uint32_t kDefaultPalette[deadops_ui::kColorCount] = {
+                    IM_COL32(0,186,255,255), IM_COL32(255,255,255,255),
+                    IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255), IM_COL32(255,255,255,255),
+                    IM_COL32(0,0,0,180),    IM_COL32(255,255,255,255), IM_COL32(255,255,255,255), IM_COL32(10,10,10,255),
+                    IM_COL32(255,255,255,255),
+                    IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255),
+                    IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255),
+                    IM_COL32(4,32,57,255),  IM_COL32(57,116,200,255),
+                    IM_COL32(130,214,157,255), IM_COL32(200,25,80,255),
+                    IM_COL32(10,13,18,255), IM_COL32(236,240,248,255),
+                    IM_COL32(255,255,255,255), IM_COL32(0,186,255,255), IM_COL32(236,240,248,255)
+                };
+                std::memcpy(deadops_ui::g_guiStyle.palette, kDefaultPalette, sizeof(kDefaultPalette));
+                std::memset(deadops_ui::g_colorEdited, 0, sizeof(deadops_ui::g_colorEdited));
+            }
             g_cfg = overlayDefaultConfig();
             g_lockFovTarget = g_cfg.fov;
             g_wantVisible = g_cfg.enabled;
@@ -966,8 +985,8 @@ static void loadGuiPalette() {
     for (int i = 0; i < deadops_ui::kColorCount; ++i) {
         char key[64];
         snprintf(key, sizeof(key), "color_%s", deadops_ui::kColorNames[i]);
-        const uint32_t saved = (uint32_t)config::hex("gui", key, 0);
-        if (saved) p[i] = saved;
+        if (config::str("gui", key, nullptr))
+            p[i] = (uint32_t)config::hex("gui", key, 0);
     }
 }
 

@@ -794,12 +794,12 @@ static void setMessage(const char* fmt, ...) {
     scePthreadMutexUnlock(&g_messageLock);
 
     // Mirror the status into a timed corner notification.
-    deadops_ui::color tone = deadops_ui::kToastInfo;
+    deadops_ui::color tone = deadops_ui::toastInfo();
     if (strstr(body, "FAILED") || strstr(body, "ERROR") || strstr(body, "failed"))
-        tone = deadops_ui::kToastBad;
+        tone = deadops_ui::toastBad();
     else if (strstr(body, "OK") || strstr(body, "saved") || strstr(body, "refreshed") ||
              strstr(body, "enabled") || strstr(body, "injected"))
-        tone = deadops_ui::kToastGood;
+        tone = deadops_ui::toastGood();
     deadops_ui::toast(body, tone);
 }
 

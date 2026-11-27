@@ -347,8 +347,14 @@ public:
         if (!m_enabled) return;
         drawing::rectangle(ImVec2(g_pos.x, g_base + m_size * 0.5f),
                            ImVec2(g_width, m_size), m_color);
-        drawing::rectangle(ImVec2(g_pos.x, g_base + 0.02f),
+        drawing::rectangle(ImVec2(g_pos.x, g_base + m_size - 0.02f),
                            ImVec2(g_width, 0.004f), m_spriteColor, -1.0f);
+        const float fy = g_base + m_size * 0.5f -
+                         drawing::get_text_height(deadops_ui::fontAt(0),
+                                                  deadops_ui::g_guiStyle.fontBody) * 0.5f;
+        drawing::text(deadops_ui::fontAt(0), "SELECT / BACK", ImVec2(g_pos.x, fy),
+                      deadops_ui::g_guiStyle.fontBody, m_spriteColor, eJustify::Left,
+                      deadops_ui::g_guiStyle.padding, g_width);
         g_base += m_size;
     }
     float m_size; color m_color; sprite m_sprite; float m_spriteSize; color m_spriteColor; bool m_enabled;
@@ -447,8 +453,6 @@ inline void syncStyle() {
     g_options.m_breakTextColor = unpackColor(s.palette[(int)ColorRole::BreakText]);
     g_options.m_arrowColor = unpackColor(s.palette[(int)ColorRole::RowText]);
     g_options.m_arrowSelected = unpackColor(s.palette[(int)ColorRole::RowTextSelected]);
-    g_options.m_toggleColor = unpackColor(s.palette[(int)ColorRole::ToggleOff]);
-    g_options.m_toggleSelected = unpackColor(s.palette[(int)ColorRole::ToggleOn]);
     g_footer.m_spriteColor = unpackColor(s.palette[(int)ColorRole::FooterText]);
     g_options.m_arrow.texture = s.arrow;
     g_options.m_toggle.texture = s.toggle;
@@ -585,7 +589,8 @@ public:
         else if (type == eActionType::Right) run = increment();
         else if (type == eActionType::Enter && m_enableEdit && deadops_ui::g_numberEditHook) {
             float v = (float)m_value;
-            deadops_ui::g_numberEditHook(v, (float)m_min, (float)m_max);
+            if (!deadops_ui::g_numberEditHook(v, (float)m_min, (float)m_max))
+                v = (float)m_value + (float)m_step;
             if (!math::are_numbers_equal((T)v, m_value)) { m_value = (T)v; run = true; }
         }
         if (run && m_onChange) invoke();
@@ -711,7 +716,8 @@ public:
             overlay::ConfigSlider s{};
             if (overlay::configOptionSliderUnlocked(m_index, &s)) {
                 float v = s.value;
-                deadops_ui::g_numberEditHook(v, s.min, s.max);
+                if (!deadops_ui::g_numberEditHook(v, s.min, s.max))
+                    v = s.value + (s.max > s.min ? (s.max - s.min) / 100.0f : 1.0f);
                 overlay::configOptionSetValueUnlocked(m_index, v);
             } else return;
         } else return;
@@ -742,12 +748,13 @@ public:
                          drawing::get_text_height(g_options.m_font, g_options.m_textSize) * 0.5f;
         const float sw = g_options.m_size * 0.44f;
         const float sx = g_pos.x + g_width * 0.5f - g_width * 0.03f - sw;
-        drawing::rectangle(ImVec2(sx, ty), ImVec2(sw, sw),
+        drawing::rectangle(ImVec2(sx, g_base + g_options.m_size * 0.5f),
+                           ImVec2(sw, sw),
                            deadops_ui::paletteColor((deadops_ui::ColorRole)slot));
         // Right justification adds wrap/padding to the anchor; subtract it so
         // the label lands inside the panel instead of past the swatch.
         drawing::text(g_options.m_font, label,
-                      ImVec2(sx - g_width * 0.02f - g_width / g_options.m_padding, ty),
+                      ImVec2(sx - sw * 0.5f - g_width * 0.01f - g_width / g_options.m_padding, ty),
                       g_options.m_textSize, g_options.text(selected),
                       eJustify::Right, g_options.m_padding, g_width);
         g_base = before + g_options.m_size;
@@ -814,7 +821,8 @@ public:
                       g_options.m_padding, g_width);
         const float sw = g_options.m_size * 0.44f;
         const float sx = g_pos.x + g_width * 0.5f - g_width * 0.03f - sw;
-        drawing::rectangle(ImVec2(sx, ty), ImVec2(sw, sw),
+        drawing::rectangle(ImVec2(sx, g_base + g_options.m_size * 0.5f),
+                           ImVec2(sw, sw),
                            deadops_ui::paletteColor((deadops_ui::ColorRole)slot));
         g_base = before + g_options.m_size;
     }
@@ -824,7 +832,7 @@ public:
         else if (type == eActionType::Right) next += 8;
         else if (type == eActionType::Enter && deadops_ui::g_numberEditHook) {
             float v = (float)next;
-            deadops_ui::g_numberEditHook(v, 0.0f, 255.0f);
+            if (!deadops_ui::g_numberEditHook(v, 0.0f, 255.0f)) v = (float)next + 8.0f;
             next = (int)v;
         } else return;
         next = std::clamp(next, 0, 255);
