@@ -44,7 +44,7 @@ the game folder, for example:
 ## In-game menu
 
 The overlay hooks the GPU flip pipeline and renders one ImGui window. The
-menu is fully config-driven: sizes, fonts, sprites and all 23 colours come
+menu is fully config-driven: sizes, fonts, sprites and all 22 colours come
 from `/data/DeadOps/deadops.ini`.
 
 | Button | Action |
@@ -77,10 +77,10 @@ boot. External edits are picked up without reloading the plugin. Use
   FOV lock, Cbuf RVA, T7 delay and Overlay enabled.
 - **CONFIG -> GUI STYLE**: header/subtitle/row/footer/description sizes,
   panel X/Y/width, padding, scroll speed and per-role font sizes.
-- **CONFIG -> COLORS**: 23 editable slots - header, header text, subtitle,
-  subtitle text, counter, row, selected row, row text, selected text,
+- **CONFIG -> COLORS**: 22 editable slots - header, header text, subtitle,
+  subtitle text, counter, row, row text, selected text,
   break text, footer, footer text, description, description text,
-  slider track/fill, toggle on/off, toast background/text, scroller,
+  slider track/fill, toggle on/off, toast background/text, selection highlight,
   chevron and tooltip.
 
 In COLORS, **COLOR SLOT** cycles slots with Left/Right. Each slot has

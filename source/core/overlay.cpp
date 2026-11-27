@@ -755,19 +755,7 @@ void configOptionAdjustUnlocked(int i, int d) {
         case CFG_RESET:
             fov::unlock();
             {
-                static const uint32_t kDefaultPalette[deadops_ui::kColorCount] = {
-                    IM_COL32(0,186,255,255), IM_COL32(255,255,255,255),
-                    IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255), IM_COL32(255,255,255,255),
-                    IM_COL32(0,0,0,180),    IM_COL32(255,255,255,255), IM_COL32(255,255,255,255), IM_COL32(10,10,10,255),
-                    IM_COL32(255,255,255,255),
-                    IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255),
-                    IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255),
-                    IM_COL32(4,32,57,255),  IM_COL32(57,116,200,255),
-                    IM_COL32(130,214,157,255), IM_COL32(200,25,80,255),
-                    IM_COL32(10,13,18,255), IM_COL32(236,240,248,255),
-                    IM_COL32(255,255,255,255), IM_COL32(0,186,255,255), IM_COL32(236,240,248,255)
-                };
-                std::memcpy(deadops_ui::g_guiStyle.palette, kDefaultPalette, sizeof(kDefaultPalette));
+                std::memcpy(deadops_ui::g_guiStyle.palette, deadops_ui::kColorDefaults, sizeof(deadops_ui::kColorDefaults));
                 std::memset(deadops_ui::g_colorEdited, 0, sizeof(deadops_ui::g_colorEdited));
             }
             g_cfg = overlayDefaultConfig();
@@ -979,14 +967,22 @@ OverlayConfig overlayDefaultConfig() {
 
 static void loadGuiPalette() {
     auto& p = deadops_ui::g_guiStyle.palette;
-    const uint32_t edited = (uint32_t)config::hex("gui", "color_edited", 0);
-    for (int i = 0; i < deadops_ui::kColorCount; ++i)
-        deadops_ui::g_colorEdited[i] = (edited & (1u << i)) != 0;
+    uint32_t edited = (uint32_t)config::hex("gui", "color_edited", 0);
+    if (!config::str("gui", "color_schema", nullptr)) {
+        // Legacy 23-slot mask: slot 6 (row_selected) was retired, later slots
+        // move down one position.
+        const uint32_t legacy = edited & 0x3Fu; // drop retired slot 6
+        edited = legacy | ((edited >> 7) << 6);
+    }
     for (int i = 0; i < deadops_ui::kColorCount; ++i) {
         char key[64];
         snprintf(key, sizeof(key), "color_%s", deadops_ui::kColorNames[i]);
-        if (config::str("gui", key, nullptr))
+        if (config::str("gui", key, nullptr)) {
             p[i] = (uint32_t)config::hex("gui", key, 0);
+            if (p[i] != deadops_ui::kColorDefaults[i])
+                deadops_ui::g_colorEdited[i] = true;
+        }
+        if (edited & (1u << i)) deadops_ui::g_colorEdited[i] = true;
     }
 }
 
@@ -1003,6 +999,7 @@ static void saveGuiPalette() {
         if (deadops_ui::g_colorEdited[i]) edited |= 1u << i;
     snprintf(v, sizeof(v), "0x%08X", edited);
     config::set("gui", "color_edited", v);
+    config::set("gui", "color_schema", "2");
 }
 
 static void loadGuiStyle() {

@@ -95,7 +95,7 @@ inline std::string string_to_upper(std::string s) {
 
 enum class ColorRole : int {
     Header, HeaderText, Subtitle, SubtitleText, Counter,
-    RowBg, RowSelected, RowText, RowTextSelected, BreakText,
+    RowBg, RowText, RowTextSelected, BreakText,
     FooterBg, FooterText, DescriptionBg, DescriptionText,
     SliderTrack, SliderFill, ToggleOn, ToggleOff, ToastBg, ToastText,
     Scroller, Chevron, Tooltip,
@@ -104,10 +104,19 @@ enum class ColorRole : int {
 inline constexpr int kColorCount = (int)ColorRole::COUNT;
 inline const char* const kColorNames[kColorCount] = {
     "header", "header_text", "subtitle", "subtitle_text", "counter",
-    "row", "row_selected", "row_text", "row_text_selected", "break_text",
+    "row", "row_text", "row_text_selected", "break_text",
     "footer", "footer_text", "description", "description_text",
     "slider_track", "slider_fill", "toggle_on", "toggle_off", "toast", "toast_text",
     "scroller", "chevron", "tooltip"
+};
+// Human-readable labels for the in-game slot picker. The ini keys above stay
+// stable so existing deadops.ini files keep working.
+inline const char* const kColorLabels[kColorCount] = {
+    "header bar", "header text", "subtitle bar", "subtitle text", "counter",
+    "row background", "row text", "selected row text", "break text",
+    "footer background", "footer text", "description background", "description text",
+    "slider track", "slider fill", "toggle on", "toggle off", "toast background", "toast text",
+    "selection highlight", "chevrons", "tooltip"
 };
 inline color unpackColor(uint32_t v) {
     return color((u8)(v & 0xFF), (u8)((v >> 8) & 0xFF),
@@ -116,6 +125,21 @@ inline color unpackColor(uint32_t v) {
 inline uint32_t packColor(const color& c) {
     return (uint32_t)c.a << 24 | (uint32_t)c.b << 16 | (uint32_t)c.g << 8 | (uint32_t)c.r;
 }
+
+// Factory palette. Anything loaded from deadops.ini that differs from this
+// table is treated as a user-owned colour, so the accent ramp cannot clobber it.
+inline const uint32_t kColorDefaults[kColorCount] = {
+    IM_COL32(0,186,255,255), IM_COL32(255,255,255,255),
+    IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255), IM_COL32(255,255,255,255),
+    IM_COL32(0,0,0,180),    IM_COL32(255,255,255,255), IM_COL32(10,10,10,255),
+    IM_COL32(255,255,255,255),
+    IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255),
+    IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255),
+    IM_COL32(4,32,57,255),  IM_COL32(57,116,200,255),
+    IM_COL32(130,214,157,255), IM_COL32(200,25,80,255),
+    IM_COL32(10,13,18,255), IM_COL32(236,240,248,255),
+    IM_COL32(255,255,255,255), IM_COL32(0,186,255,255), IM_COL32(236,240,248,255)
+};
 
 // Single source of truth for GUI styling. Populated from deadops.ini [gui]
 // by overlay.cpp; no GUI element may keep its own hard-coded values.
@@ -127,18 +151,8 @@ struct GuiStyle {
     float fontBody{0.34f}, fontTitle{0.50f}, fontBreak{0.35f}, fontDescription{0.30f};
     float faceBody{0}, faceTitle{0}, faceBreak{0}, faceDescription{0};
     // Packed IM_COL32 (AABBGGRR) values, one per ColorRole.
-    uint32_t palette[kColorCount] = {
-        IM_COL32(0,186,255,255), IM_COL32(255,255,255,255),
-        IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255), IM_COL32(255,255,255,255),
-        IM_COL32(0,0,0,180),    IM_COL32(255,255,255,255), IM_COL32(255,255,255,255), IM_COL32(10,10,10,255),
-        IM_COL32(255,255,255,255),
-        IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255),
-        IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255),
-        IM_COL32(4,32,57,255),  IM_COL32(57,116,200,255),
-        IM_COL32(130,214,157,255), IM_COL32(200,25,80,255),
-        IM_COL32(10,13,18,255), IM_COL32(236,240,248,255),
-        IM_COL32(255,255,255,255), IM_COL32(0,186,255,255), IM_COL32(236,240,248,255)
-    };
+    uint32_t palette[kColorCount];
+    GuiStyle() { std::memcpy(palette, kColorDefaults, sizeof(palette)); }
     char arrow[64]{"arrow"};
     char toggle[64]{"toggle"};
     char updown[64]{"updown"};
@@ -273,7 +287,22 @@ public:
     }
 
     void once() {
-        if (!m_built && m_builder) { m_builder(*this); m_built = true; }
+        if (!m_built && m_builder) {
+            m_builder(*this);
+            m_built = true;
+            skipBreak();
+        }
+    }
+
+    // Section breaks are not selectable; never leave the cursor parked on one.
+    void skipBreak() {
+        if (m_options.empty()) return;
+        if (m_options[m_current]->type() != eOptionTypes::Break) return;
+        for (std::size_t i = 1; i < m_options.size(); ++i) {
+            const std::size_t k = (m_current + i) % m_options.size();
+            if (m_options[k]->type() != eOptionTypes::Break) { m_current = k; return; }
+        }
+        m_current = 0;
     }
 
     void handle(const std::string& noOptions) {
@@ -292,6 +321,7 @@ public:
             m_options[i]->draw(i == m_current);
         }
         m_current = std::clamp(m_current, static_cast<std::size_t>(0), m_options.size() - 1);
+        skipBreak();
     }
 
     void action(eActionType type) {
@@ -328,6 +358,7 @@ public:
     void setCurrent(std::size_t index) {
         if (m_options.empty()) { m_current = 0; return; }
         m_current = std::clamp(index, static_cast<std::size_t>(0), m_options.size() - 1);
+        skipBreak();
         adjustScrollPosition();
     }
     std::size_t count() const { return m_options.size(); }

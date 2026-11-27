@@ -347,8 +347,8 @@ public:
         if (!m_enabled) return;
         drawing::rectangle(ImVec2(g_pos.x, g_base + m_size * 0.5f),
                            ImVec2(g_width, m_size), m_color);
-        drawing::rectangle(ImVec2(g_pos.x, g_base + m_size - 0.02f),
-                           ImVec2(g_width, 0.004f), m_spriteColor, -1.0f);
+        drawing::rectangle(ImVec2(g_pos.x, g_base + m_size - 0.003f),
+                           ImVec2(g_width, 0.002f), m_spriteColor, false, 2.0f);
         const float fy = g_base + m_size * 0.5f -
                          drawing::get_text_height(deadops_ui::fontAt(0),
                                                   deadops_ui::g_guiStyle.fontBody) * 0.5f;
@@ -436,7 +436,7 @@ inline void syncStyle() {
 
     g_options.m_size = s.optionSize; g_options.m_padding = s.padding;
     g_options.m_color = bg(ColorRole::RowBg);
-    g_options.m_selectedColor = unpackColor(s.palette[(int)ColorRole::RowSelected]);
+    g_options.m_selectedColor = unpackColor(s.palette[(int)ColorRole::Scroller]);
     const int face = overlay::currentFontFace();
     g_options.m_font = overlay::fontAt(face);
     deadops_ui::g_activeFont = g_options.m_font;
@@ -481,12 +481,6 @@ inline std::vector<deadops_ui::lerping_float> g_sliderAnims;
 inline void drawOptionRow(bool selected, const std::string& name) {
     drawing::rectangle(ImVec2(g_pos.x, g_base + g_options.m_size * 0.5f),
                        ImVec2(g_width, g_options.m_size), g_options.rect(selected));
-    if (selected) {
-        drawing::rectangle(ImVec2(g_pos.x - g_width * 0.006f,
-                                  g_base + g_options.m_size * 0.5f),
-                           ImVec2(g_width * 0.012f, g_options.m_size * 0.86f),
-                           unpackColor(deadops_ui::g_guiStyle.palette[(int)ColorRole::Scroller]));
-    }
     const float ty = g_base + g_options.m_size * 0.5f -
                      drawing::get_text_height(g_options.m_font, g_options.m_textSize) * 0.5f;
     drawing::text(g_options.m_font, name, ImVec2(g_pos.x, ty), g_options.m_textSize,
@@ -532,10 +526,10 @@ inline void drawToggleRow(bool selected, const std::string& name, bool value) {
     g_toggleKnob.set_target(value ? 1.0f : 0.0f)
                 .update(ImGui::GetIO().DeltaTime);
     drawing::rectangle(ImVec2(cx, cy), ImVec2(side, side * 0.46f),
-                       value ? unpackColor(deadops_ui::g_guiStyle.palette[(int)ColorRole::ToggleOn]) : unpackColor(deadops_ui::g_guiStyle.palette[(int)ColorRole::ToggleOff]), -1.0f);
+                       value ? unpackColor(deadops_ui::g_guiStyle.palette[(int)ColorRole::ToggleOn]) : unpackColor(deadops_ui::g_guiStyle.palette[(int)ColorRole::ToggleOff]), false, side * 0.12f);
     const float kx = cx + (g_toggleKnob.get_current() - 0.5f) * side * 0.46f;
     drawing::rectangle(ImVec2(kx, cy), ImVec2(side * 0.30f, side * 0.34f),
-                       unpackColor(deadops_ui::g_guiStyle.palette[(int)ColorRole::RowTextSelected]), -1.0f);
+                       unpackColor(deadops_ui::g_guiStyle.palette[(int)ColorRole::RowTextSelected]), false, side * 0.08f);
     g_base = before + g_options.m_size;
 }
 
@@ -743,7 +737,7 @@ public:
         const int slot = std::clamp<int>((int)deadops_ui::g_colorSlot, 0, n - 1);
         char label[128];
         snprintf(label, sizeof(label), "%s [ %d / %d ]",
-                 deadops_ui::kColorNames[slot], slot + 1, n);
+                 deadops_ui::kColorLabels[slot], slot + 1, n);
         const float ty = g_base + g_options.m_size * 0.5f -
                          drawing::get_text_height(g_options.m_font, g_options.m_textSize) * 0.5f;
         const float sw = g_options.m_size * 0.44f;
