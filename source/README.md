@@ -16,8 +16,8 @@ GSC menu tree. Read this before changing anything that runs on the console.
 | `core/utilities.cpp` | logging, diagnostics, small helpers |
 | `games/t6/console.cpp` | T6 command executor, party/force-start, connected players |
 | `games/t7/t7_spt.cpp` | T7 ScriptParseTree slot injection |
-| `games/t8/8_xasset.cpp` | T8 XAsset pool injection |
-| `games/t9/9_xasset.cpp`, `9_statprobe.cpp` | T9 XAsset pool + optional probe |
+| `games/t8/t8_xasset.cpp` | T8 XAsset pool injection |
+| `games/t9/t9_xasset.cpp`, `t9_statprobe.cpp` | T9 XAsset pool + optional probe |
 | `games/iw7/iw7_spt.cpp` | IW7 script-zone injection |
 | `compiler/` | vendored GSC compiler (T6) and shared utilities |
 
@@ -43,23 +43,27 @@ GSC menu tree. Read this before changing anything that runs on the console.
 ## Directories
 
 Created on every launch regardless of detected game:
-`/data/DeadOps/`, `dump/`, `fonts/`, `t5/{sp,mp}`, `t6/{sp,zm,mp}`,
-`t7/{sp,zm,mp}`, `t8/`, `t9/{mp,zm}`, `iw7/{mp,zm}`.
+`/data/DeadOps/`, `dump/`, `fonts/`, `sfx/`, `t5/{sp,mp}`, `t6/{sp,zm,mp}`,
+`t7/{sp,zm,mp}`, `t8/`, `t9/{mp,zm}`, `iw7/{mp,zm}`. Assets are embedded in
+the module; `sfx/` is staged from the binary at init.
 
 ## Build
 
 ```
 msbuild source\DeadOps.sln /t:Rebuild /p:Configuration=Release /p:Platform=ORBIS
 ```
-Requires `SCE_ORBIS_SDK_DIR`. Post-build signs `DeadOps.prx` into
-`DeadOps.sprx` and calls `tools/upload_sprx.bat`; a signing or upload failure
-now fails the build. Set `DEADOPS_PS4_HOST` / `DEADOPS_PS4_HOST2` /
-`DEADOPS_PS4_FTP_PORT` to enable upload, or leave unset for offline builds.
+Requires `SCE_ORBIS_SDK_DIR`. Run `tools\build_vendor.bat` once after cloning
+to build the vendored static libraries; no prebuilt link libraries are tracked.
+`{fmt}` is header-only via `vendor/include/fmt`, so there is no `fmtlib.a`.
+Changing embedded assets requires `python tools\gen_embedded_assets.py` before
+the build. Post-build signs `DeadOps.prx` into `DeadOps.sprx` and calls
+`tools/upload_sprx.bat` when a console is configured. Set `DEADOPS_PS4_HOST` /
+`DEADOPS_PS4_HOST2` / `DEADOPS_PS4_FTP_PORT` to enable upload.
 
 ## Verify before upload
 
 ```
-python BENCH_TOOLS\scripts\verify_build.py <menu.gsc> <DeadOps.sprx> <Iconic v3>
+python BENCH_TOOLS\scripts\verify_build.py <menu.gsc> <DeadOps.sprx> <Iconic v3> <gsc-tool.exe>
 ```
 Checks fixup count, canonical field ceiling, refCount saturation, map-specific
 imports, placeholders, and source hygiene. Must print `VERIFY: PASS`.
