@@ -741,7 +741,7 @@ public:
         const float ty = g_base + g_options.m_size * 0.5f -
                          drawing::get_text_height(g_options.m_font, g_options.m_textSize) * 0.5f;
         const float sw = g_options.m_size * 0.44f;
-        const float sx = g_pos.x + g_width - g_width * 0.03f - sw;
+        const float sx = g_pos.x + g_width * 0.5f - g_width * 0.03f - sw;
         drawing::rectangle(ImVec2(sx, ty), ImVec2(sw, sw),
                            deadops_ui::paletteColor((deadops_ui::ColorRole)slot));
         // Right justification adds wrap/padding to the anchor; subtract it so
@@ -813,7 +813,7 @@ public:
                       g_options.text(selected), eJustify::Right,
                       g_options.m_padding, g_width);
         const float sw = g_options.m_size * 0.44f;
-        const float sx = g_pos.x + g_width - g_width * 0.03f - sw;
+        const float sx = g_pos.x + g_width * 0.5f - g_width * 0.03f - sw;
         drawing::rectangle(ImVec2(sx, ty), ImVec2(sw, sw),
                            deadops_ui::paletteColor((deadops_ui::ColorRole)slot));
         g_base = before + g_options.m_size;
