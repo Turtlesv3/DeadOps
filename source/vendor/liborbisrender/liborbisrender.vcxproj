@@ -65,7 +65,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'">
     <ClCompile>
-      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions);</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;FMT_HEADER_ONLY;%(PreprocessorDefinitions);</PreprocessorDefinitions>
       <OptimizationLevel>Level2</OptimizationLevel>
       <CppLanguageStd>Cpp17</CppLanguageStd>
       <AdditionalIncludeDirectories>$(ProjectDir)..\stub\Include;$(ProjectDir)..\include;$(ProjectDir)..\minhook;$(ProjectDir)..\liborbisutil\include;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

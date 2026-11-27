@@ -42,6 +42,4 @@ bool readConfigValue(const char* path, const char* key, char* out, size_t cap);
 // from the BO2 scene). Works for any game/title. Returns 0 on failure.
 uint64_t resolveLibraryExport(const char* sprxPath, const char* symbol);
 // Dump runtime state (base, detected mode, hook addresses, config) to
-// /data/DeadOps/diag.txt for development/debugging. Safe on all games.
-void dumpDiagnostics();
 void detectAndNotifyGame();

@@ -94,6 +94,21 @@ namespace liborbisutil
 
 		void updateTouchpadValues(ScePadData* padData)
 		{
+			// DeadOps owns the scePadReadState detour, so pad::initialize() is
+			// never called and video_data would stay null. Resolve it lazily
+			// here without installing a second hook.
+			if (!video_data)
+			{
+				auto videoOutBase = resolve::get_module_address("libSceVideoOut.sprx");
+				if (!videoOutBase)
+					return;
+				static auto sceVideoOutGet = (void* (*)(int))(videoOutBase + 0xA600);
+				int handle = *(int*)(videoOutBase + 0x1CAD0);
+				video_data = *(SceVideoOut**)sceVideoOutGet(handle);
+			}
+			if (!video_data || !video_data->width || !video_data->height)
+				return;
+
 			uint32_t full_width = video_data->width;
 			uint32_t full_height = video_data->height;
 

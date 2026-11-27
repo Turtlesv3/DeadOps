@@ -1,7 +1,7 @@
 #include "headers.hpp"
+#include "config.hpp"
 #include "t9_statprobe.h"
 
-#include <xmmintrin.h>
 #include <atomic>
 
 namespace t9_statprobe
@@ -11,7 +11,6 @@ namespace t9_statprobe
     static constexpr uint64_t kImageBase      = 0x00400000ULL;
     static constexpr uint64_t kStatusArrayVA  = 0x00B2EB240ULL; // dword_B2EB240[]
     static constexpr uint64_t kErrBufVA       = 0x01A214E0ULL; // prematch error log buffer (1024)
-    static constexpr uint64_t kPrematchFnVA   = 0x00993580ULL; // sub_993580, prematch validator
 
     static constexpr char kProbeFile[] = "/data/DeadOps/statprobe.txt";
 
@@ -39,28 +38,7 @@ namespace t9_statprobe
         vsnprintf(body, sizeof(body), fmt, va);
         va_end(va);
 
-        int fd = sceKernelOpen(kProbeFile,
-            SCE_KERNEL_O_WRONLY | SCE_KERNEL_O_CREAT | SCE_KERNEL_O_APPEND, 0777);
-        if (fd < 0)
-            return;
-
-        char line[800];
-        int n = snprintf(line, sizeof(line), "%s\n", body);
-        if (n > 0)
-        {
-            if (n >= (int)sizeof(line))
-                n = (int)sizeof(line) - 1;
-            int off = 0;
-            while (off < n)
-            {
-                int w = sceKernelWrite(fd, line + off, n - off);
-                if (w <= 0)
-                    break;
-                off += w;
-            }
-        }
-        sceKernelClose(fd);
-
+        // File logging is disabled; statprobe.txt is intentionally not written.
         logPrint("[STATPB] ", "%s", body);
     }
 
@@ -98,15 +76,19 @@ namespace t9_statprobe
             (unsigned long long)g_statusArray,
             (unsigned long long)g_errBuf);
 
-        int32_t prev[4] = { -1, -1, -1, -1 };
+        constexpr int kSlots = 32;
+        int32_t prev[kSlots];
+        for (int i = 0; i < kSlots; ++i)
+            prev[i] = -1;
         bool errLogged = false;
+        uint64_t cycles = 0;
 
         while (!g_stop.load(std::memory_order_acquire))
         {
             // sub_C85B40 writes the statresponse status to
             //     dword_B2EB240[2084 * a1 + 2]
             // (eboot.bin.c:3377370-3377372, status set at :3377567/:3377570).
-            for (int a1 = 0; a1 < 4; ++a1)
+            for (int a1 = 0; a1 < kSlots; ++a1)
             {
                 uint64_t ea = g_statusArray + (uint64_t)(2084 * a1 + 2) * 4ULL;
                 int32_t v = -1;
@@ -134,6 +116,9 @@ namespace t9_statprobe
                 }
             }
 
+            if ((++cycles % 100) == 0)
+                probeLog("probe alive, cycles=%llu", (unsigned long long)cycles);
+
             sceKernelUsleep(200 * 1000);
         }
 
@@ -141,38 +126,13 @@ namespace t9_statprobe
         return nullptr;
     }
 
-    // ---- optional detour: sub_993580 (prematch validator) -----------------
-    // Exact decomp prototype at eboot.bin.c:2679334-2679350. Returns 0 on
-    // reject ("insecure progression stats"), 1 on accept (:2679456/2679459).
-    declareDetour(PrematchVal);
-
-    using PrematchFn = int64_t (*)(
-        int64_t a1, int64_t a2, uint32_t a3, uint32_t* a4, uint64_t* a5, int64_t a6,
-        __m128 a7, __m128 a8, __m128 a9, __m128 a10,
-        double a11, double a12, __m128 a13, __m128 a14, int a15);
-
-    static PrematchFn PrematchVal_s = nullptr;
-
-    static int64_t PrematchVal_h(
-        int64_t a1, int64_t a2, uint32_t a3, uint32_t* a4, uint64_t* a5, int64_t a6,
-        __m128 a7, __m128 a8, __m128 a9, __m128 a10,
-        double a11, double a12, __m128 a13, __m128 a14, int a15)
-    {
-        int64_t ret = PrematchVal_s(
-            a1, a2, a3, a4, a5, a6,
-            a7, a8, a9, a10, a11, a12, a13, a14, a15);
-
-        probeLog("prematch a1=%d a3=%u a4=%s a15=%d ret=%s",
-            (int)a1, a3, a4 ? "set" : "null", a15,
-            ret ? "ACCEPT" : "REJECT");
-        return ret;
-    }
+    // NOTE: the prematch-validator detour was removed. Its 15-argument mixed
+    // int/__m128 prototype crashed T9 at map load on retail. The probe is now
+    // strictly read-only (status array + error buffer polling).
 
     void init(uint64_t base)
     {
-        char v[16] = { 0 };
-        if (!readConfigValue("/data/DeadOps/overlay.ini", "statprobe", v, sizeof(v)) ||
-            v[0] != '1')
+        if (!config::boolean("probe", "statprobe", false))
             return;
 
         g_base = base;
@@ -191,23 +151,10 @@ namespace t9_statprobe
             return;
         }
 
-        char h[16] = { 0 };
-        if (readConfigValue("/data/DeadOps/overlay.ini", "statprobe_hook", h, sizeof(h)) &&
-            h[0] == '1')
-        {
-            uint64_t fn = base + (kPrematchFnVA - kImageBase);
-            createDetour(PrematchVal, fn);
-            if (PrematchVal_s)
-                probeLog("prematch detour installed at 0x%llX", (unsigned long long)fn);
-            else
-                probeLog("prematch detour FAILED at 0x%llX", (unsigned long long)fn);
-        }
     }
 
     void shutdown()
     {
-        removeDetour(PrematchVal);
-
         if (!g_threadRunning.load(std::memory_order_acquire))
             return;
 

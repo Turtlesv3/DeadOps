@@ -19,9 +19,22 @@ ORBIS_Release/
 *.a
 # Prebuilt libraries the project links against are required for a fresh clone.
 !source/vendor/lib/*.a
+# Rebuildable from vendored projects - build with tools\\build_vendor.bat
+source/vendor/lib/liborbisrender.a
+source/vendor/lib/liborbisutil.a
+source/vendor/lib/libMinhook.a
+source/vendor/lib/fmtlib.a
 *.tlog
 *.lastbuildstate
 *.FileListAbsolute.txt
+*.sb
+*.i64
+*.db
+*.bak
+*.old
+*.tmp
+*~
+*- Copy*
 
 # Python / compiler intermediates
 __pycache__/

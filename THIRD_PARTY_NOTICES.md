@@ -34,7 +34,7 @@ replacement for those headers.
 
 ## {fmt}
 
-- **Files:** `source/vendor/include/fmt/**`, `source/vendor/lib/fmtlib.a`
+- **Files:** `source/vendor/include/fmt/**` (header-only via `FMT_HEADER_ONLY`)
 - **Copyright:** (c) 2012 - present, Victor Zverovich and fmt contributors.
 - **License:** MIT, as stated in `source/vendor/include/fmt/format.h`.
 
@@ -64,3 +64,21 @@ replacement for those headers.
 - **Files:** `source/platform/**`
 - Thin interface declarations for the console's syscall API. No third-party
   source code is bundled.
+
+## ELF downgrade utility
+
+- **Files:** `source/tools/downgrade_elf.py`
+- **(c) flatz.** Retained from the original utility; see the file header.
+
+## GoldHEN command structures
+
+- **Files:** `source/platform/goldhen.h`, `source/vendor/stub/Include/Defs/KernelExtDefs.h`
+- Command IDs and structure layouts follow the console SDK interface. Source
+  citations are preserved in the file headers.
+
+## Aera GUI framework (adapted)
+
+`source/core/ui/aera_gui.hpp` is an adaptation of the ImGui menu framework from
+RE_GAMES/Aera (`Aera/Aera/src/gui`). Option classes, drawing helpers and the
+element draw composition were ported and adapted for the ORBIS renderer and
+DeadOps config model. Original framework: https://github.com/RE_GAMES/Aera

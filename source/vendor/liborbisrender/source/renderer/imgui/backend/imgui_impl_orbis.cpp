@@ -43,6 +43,9 @@ bool ImGui_ImplOrbis_Init()
     bd->HasMouseControl = false;
     bd->HasTouchpadControl = false;
 
+    // First frame would otherwise get a DeltaTime equal to process uptime.
+    g_time = sceKernelGetProcessTime();
+
     return true;
 }
 
@@ -252,7 +255,6 @@ static void ImGui_ImplOrbis_UpdateGamepads()
     io.AddKeyEvent(ImGuiKey_GamepadL2, data.buttons & SCE_PAD_BUTTON_L2);
     io.AddKeyEvent(ImGuiKey_GamepadR2, data.buttons & SCE_PAD_BUTTON_R2);
     io.AddKeyEvent(ImGuiKey_GamepadL3, data.buttons & SCE_PAD_BUTTON_L3);
-    io.AddKeyEvent(ImGuiKey_GamepadR3, data.buttons & SCE_PAD_BUTTON_R3);
     io.AddKeyEvent(ImGuiKey_GamepadR3, data.buttons & SCE_PAD_BUTTON_R3);
 
     io.AddKeyAnalogEvent(ImGuiKey_GamepadL2, data.buttons & SCE_PAD_BUTTON_L2, liborbisutil::pad::l2_pressure);

@@ -131,17 +131,31 @@ namespace xsk::arc::t6
 
         // assemble stringtable
         header_.stringtablefixup_offset = script_->pos();
-        header_.stringtablefixup_count = static_cast<std::uint16_t>(stringtables_.size());
+        {
+            std::uint32_t emitted = 0;
+            for (const auto& entry : stringtables_)
+            {
+                emitted += entry.refs.empty() ? 1u : static_cast<std::uint32_t>((entry.refs.size() + 249) / 250);
+            }
+            if (emitted > 0xFFFF)
+                throw std::runtime_error("stringtable fixup chunk count exceeds 16 bits");
+            header_.stringtablefixup_count = static_cast<std::uint16_t>(emitted);
+        }
 
         for (const auto& entry : stringtables_)
         {
-            script_->write<std::uint16_t>(string_offset(entry.name));
-            script_->write<std::uint8_t>(static_cast<std::uint8_t>(entry.refs.size()));
-            script_->write<std::uint8_t>(entry.type);
-
-            for (const auto& ref : entry.refs)
+            for (std::size_t off = 0; off < entry.refs.size() || (entry.refs.empty() && off == 0); off += 250)
             {
-                script_->write<std::uint32_t>(ref);
+                const std::size_t count = std::min<std::size_t>(250, entry.refs.size() - off);
+                script_->write<std::uint16_t>(string_offset(entry.name));
+                script_->write<std::uint8_t>(static_cast<std::uint8_t>(count));
+                script_->write<std::uint8_t>(entry.type);
+
+                for (std::size_t i = off; i < off + count; ++i)
+                {
+                    script_->write<std::uint32_t>(entry.refs[i]);
+                }
+                if (entry.refs.empty()) break;
             }
         }
 
@@ -631,7 +645,9 @@ namespace xsk::arc::t6
                 for (auto i = 0u; i < inst->data.size(); i++)
                 {
                     inst->size += script_->align(2) + 2;
-                    add_string_reference(inst->data[i], string_type::canonical, script_->pos());
+                    // Local slots are cached indices; share one canonical
+                    // string instead of interning every unique local name.
+                    add_string_reference(filename_, string_type::canonical, script_->pos());
                     script_->seek(2);
                 }
 

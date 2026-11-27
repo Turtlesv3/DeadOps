@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="12.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="core"><UniqueIdentifier>{1A111111-1111-1111-1111-111111111111}</UniqueIdentifier></Filter>
@@ -10,6 +10,7 @@
     <Filter Include="games\t8"><UniqueIdentifier>{A2CCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC}</UniqueIdentifier></Filter>
     <Filter Include="games\t9"><UniqueIdentifier>{A2D9CCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC}</UniqueIdentifier></Filter>
     <Filter Include="games\iw7"><UniqueIdentifier>{A3DDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD}</UniqueIdentifier></Filter>
+
     <Filter Include="compiler"><UniqueIdentifier>{4A444444-4444-4444-4444-444444444444}</UniqueIdentifier></Filter>
     <Filter Include="compiler\t6"><UniqueIdentifier>{5A555555-5555-5555-5555-555555555555}</UniqueIdentifier></Filter>
     <Filter Include="compiler\utils"><UniqueIdentifier>{6A666666-6666-6666-6666-666666666666}</UniqueIdentifier></Filter>
@@ -22,11 +23,13 @@
     <ClCompile Include="core\overlay.cpp"><Filter>core</Filter></ClCompile>
     <ClCompile Include="core\utilities.cpp"><Filter>core</Filter></ClCompile>
     <ClCompile Include="core\ini.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\config.cpp"><Filter>core</Filter></ClCompile>
     <!-- Detour engine -->
     <ClCompile Include="detour\detour.cpp"><Filter>detour</Filter></ClCompile>
     <ClCompile Include="detour\hde64.c"><Filter>detour</Filter></ClCompile>
     <!-- Platform -->
     <ClCompile Include="platform\goldhen.cpp"><Filter>platform</Filter></ClCompile>
+
     <!-- Per-game injection methods -->
     <ClCompile Include="games\t6\fov.cpp"><Filter>games\t6</Filter></ClCompile>
     <ClCompile Include="games\t6\dlc_unlock.cpp"><Filter>games\t6</Filter></ClCompile>
@@ -56,6 +59,8 @@
     <ClInclude Include="core\definitions.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\headers.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\menu.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\ui\menu.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\ui\aera_gui.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\overlay.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\utilities.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\ini.h"><Filter>core</Filter></ClInclude>
@@ -65,6 +70,7 @@
     <ClInclude Include="detour\Table64.h"><Filter>detour</Filter></ClInclude>
     <!-- Platform -->
     <ClInclude Include="platform\goldhen.h"><Filter>platform</Filter></ClInclude>
+
     <!-- Per-game -->
     <ClInclude Include="games\t6\fov.hpp"><Filter>games\t6</Filter></ClInclude>
     <ClInclude Include="games\t6\dlc_unlock.hpp"><Filter>games\t6</Filter></ClInclude>

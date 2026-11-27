@@ -39,6 +39,29 @@ struct Orig { int index; void* buffer; uint32_t len; void* injected; };
 static Orig g_orig[64];
 static int g_origCount = 0;
 
+// A buffer swapped into an SPT entry can still be referenced by the game after
+// the entry is restored. Freeing it inline risks a use-after-free; retire it
+// into a ring the way T7/T9 do and release it at shutdown or on wrap.
+static constexpr int kRetiredCapacity = 16;
+static void* g_retiredBuffers[kRetiredCapacity] = {};
+static int g_retiredHead = 0;
+
+static void retireBuffer(void* p) {
+    if (!p) return;
+    if (g_retiredBuffers[g_retiredHead])
+        free(g_retiredBuffers[g_retiredHead]);
+    g_retiredBuffers[g_retiredHead] = p;
+    g_retiredHead = (g_retiredHead + 1) % kRetiredCapacity;
+}
+
+static void freeRetiredBuffers() {
+    for (int i = 0; i < kRetiredCapacity; ++i) {
+        free(g_retiredBuffers[i]);
+        g_retiredBuffers[i] = nullptr;
+    }
+    g_retiredHead = 0;
+}
+
 static bool readBytes(void* dst, uint64_t addr, uint32_t len) {
     return gh_read(dst, addr, len) == 0;
 }
@@ -244,10 +267,10 @@ bool t8::apply(int i, char* status, size_t statusCap) {
     memcpy(mem, data, len);
     free(data);
 
-    if (slot >= 0) {
-        free(g_orig[slot].injected); // release our previous injection
-        g_orig[slot].injected = mem;
-    }
+    // Keep the previous buffer alive until both writes are confirmed: until
+    // then the game still points at it.
+    void* previous = g_orig[slot].injected;
+    g_orig[slot].injected = mem;
 
     // BO4 stores a byte at +0x6 that must be patched during reads; keep buffer raw.
     bool okPtr = writeBytes(&mem, entryAddr + 0x10, sizeof(mem));       // buffer pointer
@@ -258,11 +281,13 @@ bool t8::apply(int i, char* status, size_t statusCap) {
         if (okPtr) writeBytes(&e.buffer, entryAddr + 0x10, sizeof(e.buffer));
         if (okLen) writeBytes(&e.bufferLen, entryAddr + 0x18, sizeof(e.bufferLen));
         free(mem);
-        g_orig[slot].injected = nullptr;
+        // The rollback restored the game's pointer to the previous buffer.
+        g_orig[slot].injected = previous;
         if (status) snprintf(status, statusCap, "write fail");
         return false;
     }
 
+    retireBuffer(previous);
     sc->enabled = true;
     if (status) snprintf(status, statusCap, "injected idx=%d", idx);
     dbgPrint("[T8] injected %s -> idx=%d hash=0x%llX (%zu bytes)",
@@ -284,7 +309,7 @@ bool t8::unapply(int i) {
             bool okPtr = writeBytes(&g_orig[k].buffer, entryAddr + 0x10, sizeof(g_orig[k].buffer));
             bool okLen = writeBytes(&g_orig[k].len, entryAddr + 0x18, sizeof(g_orig[k].len));
             if (!okPtr || !okLen) return false; // keep the buffer and slot; game may still reference it
-            free(g_orig[k].injected); // no longer referenced by the game
+            retireBuffer(g_orig[k].injected);
             for (int j = k; j < g_origCount - 1; ++j) g_orig[j] = g_orig[j+1];
             --g_origCount;
             sc->enabled = false;
@@ -326,8 +351,9 @@ void t8::shutdown() {
         // If restore could not be confirmed (including an unreadable pool),
         // keep the allocation rather than leaving a live entry dangling.
         if (!restored) continue;
-        free(g_orig[k].injected);
+        retireBuffer(g_orig[k].injected);
     }
+    freeRetiredBuffers();
     g_ready = false;
     g_poolAddr = 0;
     g_origCount = 0;

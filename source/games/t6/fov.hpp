@@ -21,6 +21,8 @@ float get();
 void configure(float value, bool lockFov);
 
 // Write an FOV value to the game (clamped to 40-130). Returns true on success.
+void shutdown();
+
 bool set(float value);
 
 // Lock FOV to a value: from now on enforce() re-applies it every frame so no

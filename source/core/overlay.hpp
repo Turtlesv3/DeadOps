@@ -6,6 +6,8 @@
 // Renders a tabbed window (Scripts / Config / Info) via a flip hook so it works
 // in T6 MP/ZM/SP and T7. While visible, the overlay owns controller input.
 
+struct ImFont;
+
 namespace overlay {
 
 // A bind = required digital buttons (all pressed) + required touch-point count
@@ -16,7 +18,7 @@ struct OpenBind {
     uint8_t touches;
 };
 
-// Overlay configuration, read from /data/DeadOps/overlay.ini.
+// Overlay configuration, read from /data/DeadOps/deadops.ini.
 struct OverlayConfig {
     bool enabled;
     float posX, posY;
@@ -35,6 +37,7 @@ struct OverlayConfig {
     bool t9Render;          // opt-in: attempt the ImGui renderer on T9 (for RE)
     OpenBind openBind;      // combo that opens the menu from gameplay
     bool allowAnalog;       // pass analog sticks/triggers to the game while menu is open
+    bool modernMenu;        // use the tabbed ImGui layout
     uint64_t cbufRva;       // Cbuf_AddText offset from module base (T6 ZM: 0x368880)
 };
 
@@ -52,8 +55,14 @@ bool isVisible();
 void toggle();
 // Combo that opens the menu while it is hidden (from gameplay).
 OpenBind getOpenBind();
+// Pad-thread snapshot, published under g_uiStateLock.
+void publishPadConfig();
 // True if the given pad state satisfies the open bind (all buttons + touches).
 bool isOpenBindPressed(uint32_t buttons, int touchNum);
+
+// Font face accessor for the ImGui menu (index into loaded fonts).
+ImFont* fontAt(int index);
+int currentFontFace();
 // Whether analog stick/trigger input should pass through while the menu is open.
 bool allowAnalogInput();
 // Render a bind as a readable string e.g. "T2+L1".
@@ -66,14 +75,27 @@ void handlePadInput(uint32_t buttons, uint32_t prev, int touchNum);
 // ---- Config UI model (used by the Config tab) ---------------------------
 // Number of adjustable options.
 int configOptionCount();
+// Index of the RESET row (no left/right affordance).
+int configResetIndex();
 // e.g. "Font size", "Window X", "T7 delay", "Enabled".
 void configOptionName(int i, char* out, int cap);
 // Current value as a string, e.g. "20" / "8000 ms" / "ON".
 void configOptionValue(int i, char* out, int cap);
+// Slider metadata for a numeric config row. Returns false for enums/toggles.
+// Call with g_uiStateLock held (the menu draw path already holds it).
+struct ConfigSlider { float value, min, max, step; int decimals; };
+bool configOptionSliderUnlocked(int i, ConfigSlider* out);
+// Set a numeric config row directly (used by the on-screen keyboard).
+void configOptionSetValueUnlocked(int i, float value);
+// Reset without taking g_uiStateLock (render-thread menu path).
+void configResetUnlocked();
+
 // Adjust option i by delta (-1 / +1). Applies live where possible.
 void configOptionAdjust(int i, int delta);
+// Same operation without taking g_uiStateLock; for callers already holding it.
+void configOptionAdjustUnlocked(int i, int delta);
 
-// Persist current config to /data/DeadOps/overlay.ini. Returns true on success.
+// Persist current config to /data/DeadOps/deadops.ini. Returns true on success.
 bool saveConfig();
 
 } // namespace overlay

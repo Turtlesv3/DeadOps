@@ -2,6 +2,9 @@
 #include "t7_spt.h"
 #include "iw7_spt.h"
 #include "goldhen.h"
+#include "config.hpp"
+
+#include <mutex>
 
 const gameInfo* g_game = nullptr;
 
@@ -17,32 +20,6 @@ uint64_t resolveLibraryExport(const char* sprxPath, const char* symbol) {
     void* addr = nullptr;
     if (sceKernelDlsym(handle, symbol, &addr) < 0) return 0;
     return (uint64_t)(uintptr_t)addr;
-}
-
-// Dump a compact runtime snapshot to /data/DeadOps/diag.txt so state can be
-// checked by reading a file instead of attaching a debugger.
-void dumpDiagnostics() {
-    int fd = sceKernelOpen("/data/DeadOps/diag.txt",
-                           SCE_KERNEL_O_WRONLY | SCE_KERNEL_O_CREAT | SCE_KERNEL_O_TRUNC, 0777);
-    if (fd < 0) return;
-    char b[2048];
-    const gameInfo* g = g_game;
-    int n = snprintf(b, sizeof(b),
-        "[DeadOps] runtime diagnostics\n"
-        "game=%s\n"
-        "base=0x%llX moduleSize=0x%llX\n"
-        "dbScanned=0x%llX dbTable=0x%llX assetType=0x%X\n"
-        "dbHook=%p\n"
-        "build=" __DATE__ " " __TIME__ "\n",
-        g ? g->label : "NONE",
-        (unsigned long long)getBaseAddress(),
-        (unsigned long long)getModuleSize(),
-        (unsigned long long)g_scannedDbAddr,
-        g ? (unsigned long long)g->DB_FindXAssetHeader : 0ULL,
-        g_scannedAssetType,
-        (void*)DB_FindXAssetHeader_s);
-    if (n > 0) sceKernelWrite(fd, b, (size_t)n);
-    sceKernelClose(fd);
 }
 
 // Resolve base + total size of the game's main executable via virtual query.
@@ -77,45 +54,42 @@ static bool findExecutableRegion(uint64_t* outBase, uint64_t* outSize)
 
 uint64_t getBaseAddress()
 {
+    // One resolution shared by every thread (init, pad, render, DB hook).
+    static std::once_flag once;
     static uint64_t cached = 0;
-    if (cached)
-        return cached;
-
-    uint64_t base = 0, size = 0;
-    if (findExecutableRegion(&base, &size) && base) {
-        cached = base;
-        return cached;
-    }
-
-    // Fallback: first protection==5 "executable" region.
-    SceKernelVirtualQueryInfo info;
-    void* address = nullptr;
-    while (sceKernelVirtualQuery(address, SCE_KERNEL_VQ_FIND_NEXT, &info, sizeof(info)) >= 0)
-    {
-        uintptr_t s = (uintptr_t)info.start;
-        uintptr_t e = (uintptr_t)info.end;
-        if (e <= s) break;
-        address = (void*)e;
-        if (info.protection == 5 && !strcmp(info.name, "executable")) {
-            cached = s;
-            return cached;
+    std::call_once(once, [] {
+        uint64_t base = 0, size = 0;
+        if (findExecutableRegion(&base, &size) && base) {
+            cached = base;
+            return;
         }
-    }
-    return 0;
+        SceKernelVirtualQueryInfo info;
+        void* address = nullptr;
+        while (sceKernelVirtualQuery(address, SCE_KERNEL_VQ_FIND_NEXT, &info, sizeof(info)) >= 0)
+        {
+            uintptr_t s = (uintptr_t)info.start;
+            uintptr_t e = (uintptr_t)info.end;
+            if (e <= s) break;
+            address = (void*)e;
+            if (info.protection == 5 && !strcmp(info.name, "executable")) {
+                cached = s;
+                return;
+            }
+        }
+    });
+    return cached;
 }
 
 uint64_t getModuleSize()
 {
+    static std::once_flag once;
     static uint64_t cached = 0;
-    if (cached)
-        return cached;
-
-    uint64_t base = 0, size = 0;
-    if (findExecutableRegion(&base, &size) && size) {
-        cached = size;
-        return cached;
-    }
-    return 0;
+    std::call_once(once, [] {
+        uint64_t base = 0, size = 0;
+        if (findExecutableRegion(&base, &size) && size)
+            cached = size;
+    });
+    return cached;
 }
 
 uintptr_t readableEnd(uintptr_t addr, size_t need)
@@ -242,7 +216,8 @@ char* readWholeFile(const char* path, size_t* outSize, size_t maxSize)
     }
 
     data[size] = '\0';
-    *outSize = size;
+    if (outSize)
+        *outSize = size;
     return data;
 }
 
@@ -342,9 +317,7 @@ static bool s_debugLogEnabled = false;
 bool isDebugLogEnabled() { return s_debugLogEnabled; }
 
 void refreshDebugLogFlag() {
-    char v[64] = {0};
-    s_debugLogEnabled = readSmallTextFile("/data/DeadOps/debug.txt", v, sizeof(v)) &&
-                        v[0] && strcmp(v, "0") != 0;
+    s_debugLogEnabled = config::boolean("general", "debug", false);
 }
 
 void dbgPrint(const char* fmt, ...)
@@ -567,9 +540,9 @@ static bool detectT6ModeByModule(game* outId)
 // Known CUSA prefixes (add a regional variant here if one does not match):
 //   T6/BO2 : CUSA0000x
 //   T7/BO3 : CUSA019xx CUSA020xx CUSA021xx CUSA022xx CUSA026xx CUSA036xx
-//            CUSA040xx CUSA047xx  (CUSA02290 verified on this console)
+//            CUSA040xx CUSA047xx
 //   T8/BO4 : CUSA111xx CUSA112xx
-//   IW7    : CUSA047xx CUSA048xx  (CUSA04762 verified on this console)
+//   IW7    : CUSA047xx CUSA048xx
 static const gameInfo* detectGameByTitleId(const char* titleId)
 {
     if (!titleId || !titleId[0])
@@ -584,7 +557,7 @@ static const gameInfo* detectGameByTitleId(const char* titleId)
     if (!strncmp(titleId, "CUSA111", 7) || !strncmp(titleId, "CUSA112", 7))
         return gameById(T8);
 
-    // Black Ops III (CUSA02290 on this console)
+    // Black Ops III
     static const char* t7Prefixes[] = {
         "CUSA019", "CUSA020", "CUSA021", "CUSA022",
         "CUSA026", "CUSA036", "CUSA040", "CUSA041"
@@ -592,7 +565,7 @@ static const gameInfo* detectGameByTitleId(const char* titleId)
     for (const char* p : t7Prefixes)
         if (!strncmp(titleId, p, 7)) return gameById(T7);
 
-    // Black Ops Cold War (CUSA15010, verified on this console family).
+    // Black Ops Cold War (CUSA15010).
     if (!strncmp(titleId, "CUSA150", 7))
         return gameById(T9);
 
@@ -658,6 +631,15 @@ uintptr_t findDbFindXAssetHeader()
                     {
                         if (base[k] == 0x48 && base[k+1] == 0x8B && base[k+2] == 0x40 && base[k+3] == 0x10)
                         {
+                            // A false-positive E8 in data would make detourAttach
+                            // read 14 bytes from an unmapped/non-executable page.
+                            SceKernelVirtualQueryInfo ti;
+                            if (sceKernelVirtualQuery((void*)callTarget, 0, &ti, sizeof(ti)) < 0 ||
+                                (ti.protection & 4) == 0 ||
+                                readableEnd(callTarget, 14) == 0)
+                            {
+                                break;
+                            }
                             g_scannedAssetType = (int)imm;
                             dbgPrint("[scan] found DB_FindXAssetHeader candidate @ 0x%llX (asset type 0x%X)",
                                 (unsigned long long)callTarget, imm);
@@ -841,11 +823,23 @@ void detectAndNotifyGame()
         for (const gameInfo& entry : gameTable)
         {
             const uintptr_t address = rebaseAddress(entry.detect);
-            if (hasValidOffset(address) && safeStrStr(address, "ui_multiplayer"))
+            if (!hasValidOffset(address))
+                continue;
+            // T5/T6 use "ui_multiplayer"; the generic legacy games expose the
+            // mode flag through one of these markers at their detect address.
+            static const char* markers[] = {
+                "ui_multiplayer", "Multiplayer", "multiProgress", "multiplayer"
+            };
+            for (const char* marker : markers)
             {
-                g_game = &entry;
-                break;
+                if (safeStrStr(address, marker))
+                {
+                    g_game = &entry;
+                    break;
+                }
             }
+            if (g_game)
+                break;
         }
     }
 

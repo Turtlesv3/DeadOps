@@ -52,7 +52,7 @@ def check_file_magic(f, expected_magic):
 
 def parse_version(version):
     """Parses version integer into a string format."""
-    major, minor, patch = (version >> 8) & 0xFF, version & 0xFF, 0 # FIXME
+    major, minor, patch = (version >> 8) & 0xFF, version & 0xFF, 0
     major = 10 * (major >> 4) + (major & 0xF)
     minor = 10 * (minor >> 4) + (minor & 0xF)
     return '{0:d}.{1:02d}.{2:03d}'.format(major, minor, patch)
@@ -154,7 +154,7 @@ class ElfPHdr(object):
     PT_TLS = 0x7
     PT_GNU_EH_FRAME = 0x6474E550
     PT_GNU_STACK = 0x6474E551
-    PT_SCE_RELA = 0x60000000,
+    PT_SCE_RELA = 0x60000000
     PT_SCE_DYNLIBDATA = 0x61000000
     PT_SCE_PROCPARAM = 0x61000001
     PT_SCE_MODULE_PARAM = 0x61000002
@@ -471,7 +471,7 @@ class SignedElfEntry(object):
         if self.has_blocks:
             value = ilog2(value) - 12
         else:
-            value = 0 # TODO: check
+            value = 0  # SDK default for this field
         self.props |= (value & SignedElfEntry.PROPS_BLOCK_SIZE_MASK) << SignedElfEntry.PROPS_BLOCK_SIZE_SHIFT
 
     @property
@@ -484,7 +484,7 @@ class SignedElfEntry(object):
         self.props &= ~(SignedElfEntry.PROPS_SEGMENT_INDEX_MASK << SignedElfEntry.PROPS_SEGMENT_INDEX_SHIFT)
         self.props |= (value & SignedElfEntry.PROPS_SEGMENT_INDEX_MASK) << SignedElfEntry.PROPS_SEGMENT_INDEX_SHIFT
 
-    def is_meta_segment(self): # TODO: check
+    def is_meta_segment(self):
         return (self.props & SignedElfEntry.PROPS_META_SEGMENT_MASK) != 0
 
     def __repr__(self):

@@ -54,6 +54,9 @@ void detourDetach(detour* This);
         if (name##_d.installed)                                             \
         {                                                                   \
             detourDetach(&name##_d);                                       \
-            name##_s = 0;                                                   \
+            /* Keep name##_s valid: detourDetach leaves the stub mapped   */ \
+            /* because a thread may still be mid-call through the         */ \
+            /* trampoline. Nulling it would turn that call into a jump    */ \
+            /* through zero.                                              */ \
         }                                                                   \
     } while (0)

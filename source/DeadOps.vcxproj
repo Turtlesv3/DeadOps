@@ -14,14 +14,19 @@
     <!-- Core (shared) -->
     <ClCompile Include="core\main.cpp" />
     <ClCompile Include="core\menu.cpp" />
+    <ClCompile Include="core\ui\menu.cpp">
+      <ObjectFileName>$(IntDir)ui_menu.obj</ObjectFileName>
+    </ClCompile>
     <ClCompile Include="core\overlay.cpp" />
     <ClCompile Include="core\utilities.cpp" />
     <ClCompile Include="core\ini.cpp" />
+    <ClCompile Include="core\config.cpp" />
     <!-- Detour engine (game-agnostic) -->
     <ClCompile Include="detour\detour.cpp" />
     <ClCompile Include="detour\hde64.c" />
     <!-- Platform: GoldHEN RPC -->
     <ClCompile Include="platform\goldhen.cpp" />
+
     <!-- Per-game injection methods -->
     <ClCompile Include="games\t6\fov.cpp" />
     <ClCompile Include="games\t6\dlc_unlock.cpp" />
@@ -51,15 +56,21 @@
     <ClInclude Include="core\definitions.hpp" />
     <ClInclude Include="core\headers.hpp" />
     <ClInclude Include="core\menu.hpp" />
+    <ClInclude Include="core\ui\menu.hpp" />
+    <ClInclude Include="core\ui\aera_gui.hpp" />
     <ClInclude Include="core\overlay.hpp" />
+    <ClInclude Include="core\offsets.hpp" />
     <ClInclude Include="core\utilities.hpp" />
     <ClInclude Include="core\ini.h" />
+    <ClInclude Include="core\config.hpp" />
+    <ClInclude Include="core\embedded_assets.hpp" />
     <!-- Detour engine -->
     <ClInclude Include="detour\detour.hpp" />
     <ClInclude Include="detour\hde64.h" />
     <ClInclude Include="detour\Table64.h" />
     <!-- Platform -->
     <ClInclude Include="platform\goldhen.h" />
+
     <!-- Per-game -->
     <ClInclude Include="games\t6\fov.hpp" />
     <ClInclude Include="games\t6\dlc_unlock.hpp" />
@@ -107,6 +118,9 @@
       <Embed Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'">true</Embed>
     </WavePsslc>
   </ItemGroup>
+  <PropertyGroup>
+    <PythonExe Condition="'$(PythonExe)'==''">python.exe</PythonExe>
+  </PropertyGroup>
   <PropertyGroup Label="Globals">
     <VCTargetsPath Condition="'$(VCTargetsPath12)' != '' and '$(VSVersion)' == '' and '$(VisualStudioVersion)' == ''">$(VCTargetsPath12)</VCTargetsPath>
     <ProjectGuid>{1E34E68B-2523-4453-ADE3-45E271276F29}</ProjectGuid>
@@ -165,18 +179,18 @@
       <AdditionalOptions>-frtti -Wall -Wextra %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>liborbisrender.a;liborbisutil.a;libMinhook.a;fmtlib.a;libSceGnm.a;libSceGnmx.a;libSceGpuAddress.a;libSceGnf.a;libSceShaderBinary.a;libScePngDec_stub_weak.a;libSceJpegDec_stub_weak.a;libSceVideoOut_stub_weak.a;libSceGnmDriver_stub_weak.a;libScePad_stub_weak.a;libSceUserService_stub_weak.a;libSceAudioOut_stub_weak.a;libSceAudioIn_stub_weak.a;libSceHttp_stub_weak.a;libSceNet_stub_weak.a;libSceSysmodule_stub_weak.a;libSceAppContent_stub_weak.a;libSceRtc_stub_weak.a;libSceImeDialog_stub_weak.a;libSceSsl_stub_weak.a;libSceVoice_stub_weak.a;libSceNpWebApi_stub_weak.a;libSceNpAuth_stub_weak.a;libSceNpManager_stub_weak.a;libSceGameLiveStreaming_stub_weak.a;libSceDbg_stub_weak.a;libSceDbgVideoOut_stub_weak.a;libScePm4Dump.a;libkernel_gen_stub_weak.a;libkernel_sys_gen_stub_weak.a;libmdbg_syscore_gen_stub_weak.a;libmonosgen_gen_stub_weak.a;libSceAppInstUtil_gen_stub_weak.a;libSceAppMessaging_gen_stub_weak.a;libSceDipsw_gen_stub_weak.a;libSceHidControl_gen_stub_weak.a;libSceLibcInternal_gen_stub_weak.a;libSceLncUtil_gen_stub_weak.a;libSceNet_gen_stub_weak.a;libSceRegMgr_gen_stub_weak.a;libSceRtc_gen_stub_weak.a;libSceShellCoreUtil_gen_stub_weak.a;libSceShellUIUtil_gen_stub_weak.a;libSceSysCore_gen_stub_weak.a;libSceSysmodule_gen_stub_weak.a;libSceSystemService_gen_stub_weak.a;libSceSystemStateMgr_gen_stub_weak.a;libSceSysUtil_gen_stub_weak.a;libSceUserService_gen_stub_weak.a;libc_stub_weak.a;libkernel_stub_weak.a;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>liborbisrender.a;liborbisutil.a;libMinhook.a;libSceGnm.a;libSceGnmx.a;libSceGpuAddress.a;libSceGnf.a;libSceShaderBinary.a;libScePngDec_stub_weak.a;libSceJpegDec_stub_weak.a;libSceVideoOut_stub_weak.a;libSceGnmDriver_stub_weak.a;libScePad_stub_weak.a;libSceUserService_stub_weak.a;libSceAudioOut_stub_weak.a;libSceAudioIn_stub_weak.a;libSceHttp_stub_weak.a;libSceNet_stub_weak.a;libSceSysmodule_stub_weak.a;libSceAppContent_stub_weak.a;libSceRtc_stub_weak.a;libSceImeDialog_stub_weak.a;libSceSsl_stub_weak.a;libSceVoice_stub_weak.a;libSceNpWebApi_stub_weak.a;libSceNpAuth_stub_weak.a;libSceNpManager_stub_weak.a;libSceGameLiveStreaming_stub_weak.a;libSceDbg_stub_weak.a;libSceDbgVideoOut_stub_weak.a;libScePm4Dump.a;libkernel_gen_stub_weak.a;libkernel_sys_gen_stub_weak.a;libmdbg_syscore_gen_stub_weak.a;libmonosgen_gen_stub_weak.a;libSceAppInstUtil_gen_stub_weak.a;libSceAppMessaging_gen_stub_weak.a;libSceDipsw_gen_stub_weak.a;libSceHidControl_gen_stub_weak.a;libSceLibcInternal_gen_stub_weak.a;libSceLncUtil_gen_stub_weak.a;libSceNet_gen_stub_weak.a;libSceRegMgr_gen_stub_weak.a;libSceRtc_gen_stub_weak.a;libSceShellCoreUtil_gen_stub_weak.a;libSceShellUIUtil_gen_stub_weak.a;libSceSysCore_gen_stub_weak.a;libSceSysmodule_gen_stub_weak.a;libSceSystemService_gen_stub_weak.a;libSceSystemStateMgr_gen_stub_weak.a;libSceSysUtil_gen_stub_weak.a;libSceUserService_gen_stub_weak.a;libc_stub_weak.a;libkernel_stub_weak.a;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(ProjectDir)vendor\lib;$(OrbisSdkRoot)\target\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <Addressing>NonAslr</Addressing>
       <InfoStripping>StripSymsAndDebug</InfoStripping>
     </Link>
     <PostBuildEvent>
       <Command>:: Sign the built PRX as a fake-signed SPRX for modern firmware (no 4.500 downgrade; GNM requires 12.x)
-python.exe "$(ProjectDir)tools\make_fself.py" "$(TargetDir)$(TargetName).prx" "$(TargetDir)$(TargetName).sprx" --fw-version 0x12000000
+$(PythonExe) "$(ProjectDir)tools\make_fself.py" "$(TargetDir)$(TargetName).prx" "$(TargetDir)$(TargetName).sprx" --fw-version 0x12000000
+if errorlevel 1 exit /b 1
 :: Upload uses tools/upload_local.conf (gitignored); skips cleanly if absent.
 call "$(ProjectDir)tools\upload_sprx.bat" "$(TargetDir)$(TargetName).sprx"
-:: Don't fail the build if the console is offline (FTP unavailable).
-exit /b 0</Command>
+if errorlevel 1 exit /b 1</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'">
@@ -191,18 +205,18 @@ exit /b 0</Command>
       <AdditionalOptions>-frtti -Wall -Wextra %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>liborbisrender.a;liborbisutil.a;libMinhook.a;fmtlib.a;libSceGnm.a;libSceGnmx.a;libSceGpuAddress.a;libSceGnf.a;libSceShaderBinary.a;libScePngDec_stub_weak.a;libSceJpegDec_stub_weak.a;libSceVideoOut_stub_weak.a;libSceGnmDriver_stub_weak.a;libScePad_stub_weak.a;libSceUserService_stub_weak.a;libSceAudioOut_stub_weak.a;libSceAudioIn_stub_weak.a;libSceHttp_stub_weak.a;libSceNet_stub_weak.a;libSceSysmodule_stub_weak.a;libSceAppContent_stub_weak.a;libSceRtc_stub_weak.a;libSceImeDialog_stub_weak.a;libSceSsl_stub_weak.a;libSceVoice_stub_weak.a;libSceNpWebApi_stub_weak.a;libSceNpAuth_stub_weak.a;libSceNpManager_stub_weak.a;libSceGameLiveStreaming_stub_weak.a;libSceDbg_stub_weak.a;libSceDbgVideoOut_stub_weak.a;libScePm4Dump.a;libkernel_gen_stub_weak.a;libkernel_sys_gen_stub_weak.a;libmdbg_syscore_gen_stub_weak.a;libmonosgen_gen_stub_weak.a;libSceAppInstUtil_gen_stub_weak.a;libSceAppMessaging_gen_stub_weak.a;libSceDipsw_gen_stub_weak.a;libSceHidControl_gen_stub_weak.a;libSceLibcInternal_gen_stub_weak.a;libSceLncUtil_gen_stub_weak.a;libSceNet_gen_stub_weak.a;libSceRegMgr_gen_stub_weak.a;libSceRtc_gen_stub_weak.a;libSceShellCoreUtil_gen_stub_weak.a;libSceShellUIUtil_gen_stub_weak.a;libSceSysCore_gen_stub_weak.a;libSceSysmodule_gen_stub_weak.a;libSceSystemService_gen_stub_weak.a;libSceSystemStateMgr_gen_stub_weak.a;libSceSysUtil_gen_stub_weak.a;libSceUserService_gen_stub_weak.a;libc_stub_weak.a;libkernel_stub_weak.a;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>liborbisrender.a;liborbisutil.a;libMinhook.a;libSceGnm.a;libSceGnmx.a;libSceGpuAddress.a;libSceGnf.a;libSceShaderBinary.a;libScePngDec_stub_weak.a;libSceJpegDec_stub_weak.a;libSceVideoOut_stub_weak.a;libSceGnmDriver_stub_weak.a;libScePad_stub_weak.a;libSceUserService_stub_weak.a;libSceAudioOut_stub_weak.a;libSceAudioIn_stub_weak.a;libSceHttp_stub_weak.a;libSceNet_stub_weak.a;libSceSysmodule_stub_weak.a;libSceAppContent_stub_weak.a;libSceRtc_stub_weak.a;libSceImeDialog_stub_weak.a;libSceSsl_stub_weak.a;libSceVoice_stub_weak.a;libSceNpWebApi_stub_weak.a;libSceNpAuth_stub_weak.a;libSceNpManager_stub_weak.a;libSceGameLiveStreaming_stub_weak.a;libSceDbg_stub_weak.a;libSceDbgVideoOut_stub_weak.a;libScePm4Dump.a;libkernel_gen_stub_weak.a;libkernel_sys_gen_stub_weak.a;libmdbg_syscore_gen_stub_weak.a;libmonosgen_gen_stub_weak.a;libSceAppInstUtil_gen_stub_weak.a;libSceAppMessaging_gen_stub_weak.a;libSceDipsw_gen_stub_weak.a;libSceHidControl_gen_stub_weak.a;libSceLibcInternal_gen_stub_weak.a;libSceLncUtil_gen_stub_weak.a;libSceNet_gen_stub_weak.a;libSceRegMgr_gen_stub_weak.a;libSceRtc_gen_stub_weak.a;libSceShellCoreUtil_gen_stub_weak.a;libSceShellUIUtil_gen_stub_weak.a;libSceSysCore_gen_stub_weak.a;libSceSysmodule_gen_stub_weak.a;libSceSystemService_gen_stub_weak.a;libSceSystemStateMgr_gen_stub_weak.a;libSceSysUtil_gen_stub_weak.a;libSceUserService_gen_stub_weak.a;libc_stub_weak.a;libkernel_stub_weak.a;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(ProjectDir)vendor\lib;$(OrbisSdkRoot)\target\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <Addressing>NonAslr</Addressing>
       <InfoStripping>StripSymsAndDebug</InfoStripping>
     </Link>
     <PostBuildEvent>
       <Command>:: Sign the built PRX as a fake-signed SPRX for modern firmware (no 4.500 downgrade; GNM requires 12.x)
-python.exe "$(ProjectDir)tools\make_fself.py" "$(TargetDir)$(TargetName).prx" "$(TargetDir)$(TargetName).sprx" --fw-version 0x12000000
+$(PythonExe) "$(ProjectDir)tools\make_fself.py" "$(TargetDir)$(TargetName).prx" "$(TargetDir)$(TargetName).sprx" --fw-version 0x12000000
+if errorlevel 1 exit /b 1
 :: Upload uses tools/upload_local.conf (gitignored); skips cleanly if absent.
 call "$(ProjectDir)tools\upload_sprx.bat" "$(TargetDir)$(TargetName).sprx"
-:: Don't fail the build if the console is offline (FTP unavailable).
-exit /b 0</Command>
+if errorlevel 1 exit /b 1</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <Import Condition="'$(ConfigurationType)' == 'Makefile' and Exists('$(VCTargetsPath)\Platforms\$(Platform)\SCE.Makefile.$(Platform).targets')" Project="$(VCTargetsPath)\Platforms\$(Platform)\SCE.Makefile.$(Platform).targets" />

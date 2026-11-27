@@ -1,6 +1,9 @@
-# DeadOps ImGui overlay configuration
-# Copy to /data/DeadOps/overlay.ini on the console. All keys are optional;
-# missing keys use the defaults shown below.
+# DeadOps ImGui overlay configuration.
+# These keys belong under [overlay] in /data/DeadOps/deadops.ini, which is the
+# only config file. Merge them into that file (do not create overlay.ini).
+# All keys are optional; missing keys use the defaults shown below.
+
+[overlay]
 
 # Start with the overlay visible (1) or hidden (0).
 # With 0 the renderer still loads, so the open bind below can bring the menu
@@ -69,3 +72,10 @@ allow_analog=1
 # Increase if the game hangs on loading; decrease for faster menu.
 # Do NOT set too low or BO3 gets stuck loading.
 t7_delay_ms=8000
+
+# T9 / Cold War: opt-in renderer and its startup delay (ms).
+#t9_render=0
+#t9_delay_ms=10000
+
+# Modern Aera-style menu (1) vs legacy ImGui window (0).
+modern_menu=1

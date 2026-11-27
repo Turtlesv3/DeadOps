@@ -429,7 +429,6 @@ namespace liborbisutil
 			{
 				std::unique_lock<std::mutex> lock(internal::mtx);
 
-				internal::mtx.unlock();
 				internal::is_running = false;
 			}
 			

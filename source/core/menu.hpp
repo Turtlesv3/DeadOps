@@ -24,6 +24,11 @@ void refresh();
 // Returns true if the path is not tracked or is enabled.
 bool isPathActive(const char* path);
 
+// T5/T6: if a grouped script's folder structure resolves to the requested
+// engine asset path, copy its real disk path into out. The folder name itself
+// is irrelevant - the asset path comes from the structure inside it.
+bool getGroupOverride(const char* assetName, char* out, int cap);
+
 // ---- Overlay-facing state API -------------------------------------------
 struct OverlayItem {
     const char* display; // short name shown on screen

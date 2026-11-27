@@ -9,6 +9,9 @@ namespace fov {
 
 static std::atomic<uint64_t> g_dvar{0};      // resolved address of the cg_fov dvar struct
 static std::atomic<bool> g_resolving{false};
+static std::atomic<bool> g_stop{false};
+static ScePthread g_resolveThread{};
+static bool g_resolveRunning = false;
 static uint64_t g_base = 0;      // game base, stored for lazy retries
 static int g_attempts = 0;       // resolution attempts
 static std::atomic<bool> g_locked{false};    // enforce our FOV every frame
@@ -103,6 +106,7 @@ static void applyDesired() {
 // Resolve the dvar. Retries are cheap after the first success because we stop
 // once g_dvar is set. Call repeatedly during startup until available().
 static void resolve() {
+    if (g_stop.load(std::memory_order_acquire)) return;
     if (g_dvar.load() || !g_base) return;
     uint64_t name = findCgFovString(g_base);
     if (!name) return;
@@ -140,12 +144,20 @@ void retry() {
     if (g_attempts > 60) return; // stop after ~1 minute of attempts
     ++g_attempts;
     if (g_resolving.exchange(true)) return;
-    ScePthread t;
-    if (scePthreadCreate(&t, nullptr, resolveThread, nullptr, "FOV Resolve") != 0) {
+    if (scePthreadCreate(&g_resolveThread, nullptr, resolveThread, nullptr,
+                         "FOV Resolve") != 0) {
         g_resolving.store(false);
         return;
     }
-    scePthreadDetach(t);
+    g_resolveRunning = true;
+}
+
+void shutdown() {
+    g_stop.store(true, std::memory_order_release);
+    if (g_resolveRunning) {
+        scePthreadJoin(g_resolveThread, nullptr);
+        g_resolveRunning = false;
+    }
 }
 
 float get() {

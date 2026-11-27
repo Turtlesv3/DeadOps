@@ -10,7 +10,9 @@
 #include "dlc_unlock.hpp"
 #include "console.hpp"
 #include "goldhen.h"
+#include <liborbisrender.h> // pulls in liborbisutil (http, pad, resolve)
 #include "ini.h"
+#include "config.hpp"
 #include <sys/dmem.h>
 
 #include <atomic>
@@ -44,11 +46,24 @@ struct scriptOverride {
     int64_t size;
     int64_t mtimeSec;
     int64_t mtimeNsec;
+    uint64_t generation;
 };
 
 static ScePthreadMutex g_scriptLock;
 static scriptOverride g_scriptOverrides[128];
 static int g_scriptOverrideCount = 0;
+static std::atomic<uint64_t> g_scriptGeneration{0};
+
+// Freed assets are retired instead of released immediately: the game may still
+// hold a pointer to a buffer it got earlier in the frame.
+static void* g_retiredScriptAssets[128];
+static int g_retiredScriptCount = 0;
+
+void invalidateScriptCache() {
+    ++g_scriptGeneration;
+    dbgPrint("[cache] invalidated T5/T6 script cache (generation %llu)",
+             (unsigned long long)g_scriptGeneration.load(std::memory_order_relaxed));
+}
 
 static bool isScriptName(const char* name) {
     if (!name)
@@ -189,6 +204,18 @@ static bool findScriptOverride(const gameInfo* game, const char* name, char* pat
     const bool entryScript =
         game->script && !strcasecmp(name, game->script);
 
+    // 0a. T5/T6 grouped folders: a subfolder named after the menu (or anything
+    // else) maps its internal structure back to the real engine asset path.
+    if (isT5() || isT6()) {
+        char groupPath[512];
+        if (menu::getGroupOverride(name, groupPath, sizeof(groupPath)) &&
+            menu::isPathActive(groupPath) &&
+            sceKernelStat(groupPath, st) >= 0 && !SCE_KERNEL_S_ISDIR(st->st_mode)) {
+            int n = snprintf(path, cap, "%s", groupPath);
+            return n > 0 && (size_t)n < cap;
+        }
+    }
+
     // 0. Explicit inject.conf mappings: target_asset = disk_file
     loadInjectConf(game->folder);
     for (int i = 0; i < g_mappingCount; ++i) {
@@ -251,7 +278,8 @@ static void* cachedScript(const char* name, const SceKernelStat& st, scriptOverr
         if (strcmp(entry->name, name))
             continue;
 
-        if (entry->size == st.st_size &&
+        if (entry->generation == g_scriptGeneration.load(std::memory_order_acquire) &&
+            entry->size == st.st_size &&
             entry->mtimeSec == st.st_mtim.tv_sec && entry->mtimeNsec == st.st_mtim.tv_nsec)
             return entry->asset;
 
@@ -269,11 +297,15 @@ static void cacheScript(scriptOverride* slot, const char* name, void* asset, con
     if (slot == &g_scriptOverrides[g_scriptOverrideCount])
         ++g_scriptOverrideCount;
 
+    if (slot->asset && g_retiredScriptCount < (int)(sizeof(g_retiredScriptAssets)/sizeof(g_retiredScriptAssets[0])))
+        g_retiredScriptAssets[g_retiredScriptCount++] = slot->asset;
+
     slot->name = name;
     slot->asset = asset;
     slot->size = st.st_size;
     slot->mtimeSec = st.st_mtim.tv_sec;
     slot->mtimeNsec = st.st_mtim.tv_nsec;
+    slot->generation = g_scriptGeneration.load(std::memory_order_acquire);
 }
 
 static rawFile* t5LoadScript(const char* name) {
@@ -345,7 +377,7 @@ static const gameInfo* gameByIdLocal(game id) {
     return nullptr;
 }
 
-static scriptParseTree* t6LoadScript(const char* name) {
+static scriptParseTree* t6LoadScript(const char* name, scriptParseTree* original) {
     // Choose the correct game entry by asset path WITHOUT mutating the global
     // g_game (the asset-detour thread and the overlay/pad threads read it
     // concurrently). The chosen entry is passed explicitly to the lookup.
@@ -411,6 +443,14 @@ static scriptParseTree* t6LoadScript(const char* name) {
         dbgPrint("[T6] compiled %s from source (%zu bytes)", name, len);
     }
 
+    // the original checksum at buffer+0x08 before swapping a parse tree;
+    // discarding it is the "magic passes, execution faults" failure mode.
+    if (original && original->buffer && len >= 0x40) {
+        uint32_t originalCrc = 0;
+        memcpy(&originalCrc, original->buffer + 0x08, sizeof(originalCrc));
+        memcpy(buffer + 0x08, &originalCrc, sizeof(originalCrc));
+    }
+
     const size_t nameLen = strlen(name);
 
     scriptParseTree* tree = (scriptParseTree*)malloc(sizeof(scriptParseTree) + nameLen + 1);
@@ -422,7 +462,7 @@ static scriptParseTree* t6LoadScript(const char* name) {
     char* nameCopy = (char*)(tree + 1);
     memcpy(nameCopy, name, nameLen + 1);
 
-    tree->name = nameCopy;
+    tree->name = (original && original->name) ? original->name : nameCopy;
     tree->len = (int32_t)len;
     tree->buffer = buffer;
 
@@ -557,12 +597,157 @@ void dumpAllGscMemory() {
     // Joinable on purpose — stop_thread cancels and joins before teardown.
 }
 
+// Generic legacy ScriptFile injector (IW6/S1/H1/H2). The staged file is the
+// serialized blob emitted by the PC tool: [int size][name NUL][clen][ulen][blen]
+// [buffer bytes][bytecode bytes]. The game's own PMem allocator is used because
+// the returned asset must live in the game's script heap.
+using PmemAlloc_t = void* (*)(uint32_t, uint32_t, uint32_t, int32_t);
+
+static void* genericLoadScript(const gameInfo* game, const char* name,
+    const char* path, const SceKernelStat& st, void* original)
+{
+    if (!game || !path || !original)
+        return original;
+
+    const size_t fileSize = (size_t)st.st_size;
+    if (fileSize < 4 + 1 + 12 || fileSize > 64u * 1024u * 1024u)
+        return original;
+
+    int fd = sceKernelOpen(path, SCE_KERNEL_O_RDONLY, 0);
+    if (fd < 0)
+        return original;
+
+    char* blob = (char*)malloc(fileSize + 1);
+    if (!blob) { sceKernelClose(fd); return original; }
+    ssize_t got = sceKernelRead(fd, blob, fileSize);
+    sceKernelClose(fd);
+    if (got < (ssize_t)fileSize) { free(blob); return original; }
+    blob[fileSize] = '\0';
+
+    int declared = 0;
+    memcpy(&declared, blob, sizeof(declared));
+    if (declared <= 0 || (size_t)declared > fileSize) { free(blob); return original; }
+
+    const char* src = blob + sizeof(declared);
+    size_t scan = 0;
+    while (scan + 1 < (size_t)declared && src[scan] != '\0') ++scan;
+    if (scan + 1 + 12 > (size_t)declared) { free(blob); return original; }
+    ++scan; // consume NUL
+
+    int32_t vars[3] = {0};
+    memcpy(vars, src + scan, sizeof(vars));
+    scan += sizeof(vars);
+
+    const int32_t clen = vars[0];
+    const int32_t ulen = vars[1];
+    const int32_t blen = vars[2];
+    if (clen < 0 || ulen < 0 || blen <= 0) { free(blob); return original; }
+    const size_t bufBytes = clen ? (size_t)clen : (size_t)ulen;
+    if (scan + bufBytes + (size_t)blen > (size_t)declared) { free(blob); return original; }
+
+    const size_t dataBytes = bufBytes + (size_t)blen + 1;
+    uintptr_t allocAddr = game->pmemAlloc ? rebaseAddress(game->pmemAlloc) : 0;
+    char* dataBuf = nullptr;
+    legacyScriptFile* custom = nullptr;
+
+    if (allocAddr && hasValidOffset(allocAddr))
+    {
+        PmemAlloc_t alloc = (PmemAlloc_t)allocAddr;
+        dataBuf = (char*)alloc((uint32_t)dataBytes, 4, 2, 5);
+        if (!dataBuf) { free(blob); return original; }
+        custom = (legacyScriptFile*)alloc(sizeof(legacyScriptFile), 4, 2, 5);
+    }
+    else
+    {
+        // S2/IW8: no published PMem allocator. Repoint the game's own asset at
+        // process-local buffers instead of allocating a second ScriptFile.
+        dataBuf = (char*)malloc(dataBytes);
+        custom = (legacyScriptFile*)original;
+    }
+    if (!dataBuf || !custom) { free(blob); return original; }
+
+    memcpy(dataBuf, src + scan, dataBytes - 1);
+    dataBuf[dataBytes - 1] = '\0';
+    custom->name = ((legacyScriptFile*)original)->name;
+    custom->compressedLen = clen;
+    custom->len = ulen;
+    custom->bytecodeLen = blen;
+    custom->buffer = dataBuf;
+    custom->bytecode = (unsigned char*)(dataBuf + bufBytes);
+
+    free(blob);
+    dbgPrint("[generic] replaced %s (%d/%d/%d bytes)", name, clen, ulen, blen);
+    return custom;
+}
+
+// Hashed ScriptFile games (IW9/JUP/T10 MP). The engine passes the 64-bit asset
+// hash in place of a name; the staged file is the same serialized blob format.
+static void* loadHashedScript(const gameInfo* game, const char* path,
+    const SceKernelStat& st, void* original)
+{
+    if (!game || !path || !original)
+        return original;
+
+    const size_t fileSize = (size_t)st.st_size;
+    if (fileSize < 4 + 1 + 12 || fileSize > 64u * 1024u * 1024u)
+        return original;
+
+    int fd = sceKernelOpen(path, SCE_KERNEL_O_RDONLY, 0);
+    if (fd < 0)
+        return original;
+
+    char* blob = (char*)malloc(fileSize + 1);
+    if (!blob) { sceKernelClose(fd); return original; }
+    ssize_t got = sceKernelRead(fd, blob, fileSize);
+    sceKernelClose(fd);
+    if (got < (ssize_t)fileSize) { free(blob); return original; }
+    blob[fileSize] = '\0';
+
+    int declared = 0;
+    memcpy(&declared, blob, sizeof(declared));
+    if (declared <= 0 || (size_t)declared > fileSize) { free(blob); return original; }
+
+    const char* src = blob + sizeof(declared);
+    size_t scan = 0;
+    while (scan + 1 < (size_t)declared && src[scan] != '\0') ++scan;
+    if (scan + 1 + 12 > (size_t)declared) { free(blob); return original; }
+    ++scan;
+    int32_t vars[3] = {0};
+    memcpy(vars, src + scan, sizeof(vars));
+    scan += sizeof(vars);
+
+    const int32_t clen = vars[0], ulen = vars[1], blen = vars[2];
+    if (clen < 0 || ulen < 0 || blen <= 0) { free(blob); return original; }
+    const size_t bufBytes = clen ? (size_t)clen : (size_t)ulen;
+    if (scan + bufBytes + (size_t)blen > (size_t)declared) { free(blob); return original; }
+
+    const size_t dataBytes = bufBytes + (size_t)blen + 1;
+    char* dataBuf = (char*)malloc(dataBytes);
+    if (!dataBuf) { free(blob); return original; }
+    memcpy(dataBuf, src + scan, dataBytes - 1);
+    dataBuf[dataBytes - 1] = '\0';
+
+    hashedScriptFile* asset = (hashedScriptFile*)original;
+    asset->compressedLen = clen;
+    asset->len = ulen;
+    asset->bytecodeLen = blen;
+    asset->buffer = dataBuf;
+    asset->bytecode = (unsigned char*)(dataBuf + bufBytes);
+
+    free(blob);
+    dbgPrint("[hashed] replaced %s (%d/%d/%d bytes)", game->script, clen, ulen, blen);
+    return asset;
+}
+
 void* DB_FindXAssetHeader_h(int type, const char* asset, bool errorIfMissing, int waitTime) {
     (void)errorIfMissing;
     (void)waitTime;
 
     InFlightGuard inFlight;
-    void* original = DB_FindXAssetHeader_s(type, asset, errorIfMissing, waitTime);
+    // Capture the trampoline before anything can touch shared state. The
+    // stub stays mapped after detach, so this call is safe during teardown.
+    auto trampoline = DB_FindXAssetHeader_s;
+    void* original = trampoline(type, asset, errorIfMissing, waitTime);
 
     // During teardown the script cache and menu mutexes are about to be
     // destroyed; return the game's own asset without touching our state.
@@ -594,19 +779,82 @@ void* DB_FindXAssetHeader_h(int type, const char* asset, bool errorIfMissing, in
 
         scePthreadMutexLock(&g_scriptLock);
 
-        scriptParseTree* custom = t6LoadScript(asset);
+        scriptParseTree* custom = t6LoadScript(asset, (scriptParseTree*)original);
 
         scePthreadMutexUnlock(&g_scriptLock);
 
         return custom ? custom : original;
     }
 
+    if (isHashedLegacy())
+    {
+        uint64_t expected = g_game->script ? strtoull(g_game->script, nullptr, 16) : 0;
+        if (expected == 0 || (uint64_t)(uintptr_t)asset != expected)
+            return original;
+
+        SceKernelStat st;
+        char path[512];
+        if (!findScriptOverride(g_game, g_game->script, path, sizeof(path), &st))
+            return original;
+
+        scePthreadMutexLock(&g_scriptLock);
+        void* custom = loadHashedScript(g_game, path, st, original);
+        scePthreadMutexUnlock(&g_scriptLock);
+        return custom ? custom : original;
+    }
+
+    if (isGenericLegacy())
+    {
+        // The engine requests these assets by numeric name ("988", "42312"...).
+        if (!g_game->script || strcasecmp(asset, g_game->script))
+            return original;
+
+        SceKernelStat st;
+        char path[512];
+        if (!findScriptOverride(g_game, asset, path, sizeof(path), &st))
+            return original;
+
+        scePthreadMutexLock(&g_scriptLock);
+        void* custom = genericLoadScript(g_game, asset, path, st, original);
+        scePthreadMutexUnlock(&g_scriptLock);
+        return custom ? custom : original;
+    }
+
     return original;
+}
+
+static void ensureDir(const char* path) {
+    if (!path || !path[0]) return;
+    char buf[512];
+    snprintf(buf, sizeof(buf), "%s", path);
+    char* slash = strrchr(buf, '/');
+    if (slash && slash != buf) {
+        *slash = '\0';
+        ensureDir(buf);
+        *slash = '/';
+    }
+    sceKernelMkdir(buf, 0777);
+}
+
+// Create the full data layout on every launch, regardless of detected game.
+static void ensureDataLayout() {
+    ensureDir("/data/DeadOps");
+    ensureDir("/data/DeadOps/dump");
+    ensureDir("/data/DeadOps/fonts");
+    for (const gameInfo& g : gameTable) ensureDir(g.folder);
+    static const char* const kExtra[] = {
+        "/data/DeadOps/t7/sp", "/data/DeadOps/t7/zm", "/data/DeadOps/t7/mp",
+        "/data/DeadOps/t9/mp",  "/data/DeadOps/t9/zm",
+        "/data/DeadOps/iw7/mp", "/data/DeadOps/iw7/zm"
+    };
+    for (const char* path : kExtra) ensureDir(path);
 }
 
 void* start_thread(void*) {
     remove("/data/DeadOps/log.txt");
-    refreshDebugLogFlag(); // debug.txt enables verbose logging; off by default
+    ensureDataLayout();
+    config::init();        // one authoritative file; creates deadops.ini on first boot
+    refreshDebugLogFlag(); // debug flag now lives in [general] debug
 
     infoPrint("DeadOps - multi-game GSC injector + ImGui overlay");
 
@@ -624,13 +872,13 @@ void* start_thread(void*) {
     if (!g_game)
         return nullptr;
 
-    // dump_gsc=1 in overlay.ini enables asset dumping from startup, before
-    // the game has requested its scripts.
-    {
-        char v[16];
-        if (readConfigValue("/data/DeadOps/overlay.ini", "dump_gsc", v, sizeof(v)))
-            g_dumpGsc = (v[0] == '1');
-    }
+    // Enables liborbisutil::http::download, used by the vendored texture
+    // loader; without this it logs "Http is not initialized".
+    liborbisutil::http::initialize();
+
+    // dump_gsc=1 in [general] enables asset dumping from startup, before the
+    // game has requested its scripts.
+    g_dumpGsc = config::boolean("general", "dump_gsc", false);
 
     // Install DLC entitlement hooks so the game sees the Season Pass as owned.
     // AppContent functions are hooked by direct symbol address; weak stubs
@@ -659,11 +907,11 @@ void* start_thread(void*) {
         // docs/IW7_INJECTION_RESEARCH.md. Run iw7::discover() once to
         // recover the per-map name hashes before injection can work.
         if (getBaseAddress()) iw7::init(getBaseAddress(), (size_t)getModuleSize());
-    } else if (isT5() || isT6()) {
-        // T5 / T6: DB_FindXAssetHeader detour (rawfile for T5, parsetree for T6).
-        // The handler itself branches on isT5()/isT6() by asset type.
+    } else if (isT5() || isT6() || isGenericLegacy() || isHashedLegacy()) {
+        // DB_FindXAssetHeader detour. T5 uses rawfiles, T6 uses parse trees,
+        // generic legacy games use the serialized ScriptFile loader.
         uintptr_t dbTarget = g_scannedDbAddr ? g_scannedDbAddr : rebaseAddress(g_game->DB_FindXAssetHeader);
-        createDetour(DB_FindXAssetHeader, dbTarget);
+        if (hasValidOffset(dbTarget)) createDetour(DB_FindXAssetHeader, dbTarget);
     }
     // Unknown/unsupported game: no injector installed.
 
@@ -671,6 +919,7 @@ void* start_thread(void*) {
     if (isT6() && getBaseAddress()) {
         bool fovOk = fov::init(getBaseAddress());
         dbgPrint("[fov] cg_fov dvar %s", fovOk ? "located" : "pending (retries at runtime)");
+
     }
 
     // Load overlay config once (used by overlay + T6-only console).
@@ -692,7 +941,6 @@ void* start_thread(void*) {
     // game's command executor here (before or after overlay init) crashed the
     // game, so no exec at startup.
 
-    dumpDiagnostics(); // write /data/DeadOps/diag.txt for remote debugging
 
     return nullptr;
 }
@@ -719,6 +967,20 @@ static void freeScriptOverrides() {
     }
     g_scriptOverrideCount = 0;
 
+    for (int i = 0; i < g_retiredScriptCount; ++i) {
+        void* asset = g_retiredScriptAssets[i];
+        if (!asset) continue;
+        if (isT6()) {
+            scriptParseTree* tree = (scriptParseTree*)asset;
+            if (tree->buffer) free(const_cast<char*>(tree->buffer));
+            free(tree);
+        } else {
+            free(asset);
+        }
+        g_retiredScriptAssets[i] = nullptr;
+    }
+    g_retiredScriptCount = 0;
+
     scePthreadMutexUnlock(&g_scriptLock);
 }
 
@@ -743,8 +1005,12 @@ void* stop_thread(void*) {
     }
 
     // 4. Hooks are drained: safe to tear down dependent subsystems.
-    overlay::shutdown();
+    // console owns hooks created through MinHook, so it must shut down BEFORE
+    // overlay::shutdown() calls MH_Uninitialize(). Otherwise its MH_RemoveHook
+    // calls run against an uninitialized MinHook.
     console::shutdown();
+    fov::shutdown();
+    overlay::shutdown();
     dlcunlock::shutdown();
     t7_spt::shutdown();
     t8::shutdown();
@@ -758,6 +1024,7 @@ void* stop_thread(void*) {
     menu::shutdown(); // destroys g_menuLock + g_messageLock
 
     GSC_CompileShutdown();
+    liborbisutil::http::finalize();
 
     return nullptr;
 }

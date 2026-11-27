@@ -121,15 +121,15 @@ class ElfSectionHeader(object):
 		self.entry_size = None
 
 	def load(self, f):
-		data = f.read(struct.calcsize(ElfProgramHeader.FMT))
-		if len(data) != struct.calcsize(ElfProgramHeader.FMT):
+		data = f.read(struct.calcsize(ElfSectionHeader.FMT))
+		if len(data) != struct.calcsize(ElfSectionHeader.FMT):
 			return False
-		self.name, self.type, self.flags, self.addr, self.offset, self.size, self.link, self.info, self.align, self.entry_size = struct.unpack(ElfProgramHeader.FMT, data)
+		self.name, self.type, self.flags, self.addr, self.offset, self.size, self.link, self.info, self.align, self.entry_size = struct.unpack(ElfSectionHeader.FMT, data)
 		return True
 
 	def save(self, f):
-		data = struct.pack(ElfProgramHeader.FMT, self.name, self.type, self.flags, self.addr, self.offset, self.size, self.link, self.info, self.align, self.entry_size)
-		if len(data) != struct.calcsize(ElfProgramHeader.FMT):
+		data = struct.pack(ElfSectionHeader.FMT, self.name, self.type, self.flags, self.addr, self.offset, self.size, self.link, self.info, self.align, self.entry_size)
+		if len(data) != struct.calcsize(ElfSectionHeader.FMT):
 			return False
 		f.write(data)
 		return True
@@ -267,7 +267,7 @@ class ElfFile(object):
 		return True
 
 	def get_phdr_by_type(self, type):
-		for i, phdr in enumerate(elf.phdrs):
+		for i, phdr in enumerate(self.phdrs):
 			if phdr.type == type:
 				return phdr
 		return None

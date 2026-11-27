@@ -1,4 +1,5 @@
 #include "console.hpp"
+#include "../../core/offsets.hpp"
 #include "headers.hpp"
 #include "minhook.h"
 #include <kernel.h>
@@ -9,10 +10,23 @@
 #include "goldhen.h"
 #include "iw7_spt.h"
 
+// Game-pointer reads go through one guarded helper. A stale RVA or a pointer
+// near a page boundary must be rejected, not fault the calling hook.
+static bool safeGameRead(uint64_t addr, void* out, size_t len) {
+    if (!addr || len == 0) return false;
+    uintptr_t a = (uintptr_t)addr;
+    if (readableEnd(a, len) < a + len) return false;
+    memcpy(out, (const void*)a, len);
+    return true;
+}
+
 // Cbuf_AddText signature (Treyarch): void Cbuf_AddText(int localClientNum, const char* text)
 typedef void (*CbufAddText_t)(int, const char*);
 static CbufAddText_t g_Cbuf = nullptr;
 static uint64_t g_gameBase = 0;
+static constexpr uint64_t kPartyModeFnRva   = offsets::T6_PARTY_MODE_FN_RVA;
+static constexpr uint64_t kReadyCountFnRva  = offsets::T6_READY_COUNT_FN_RVA;
+static bool g_partyHookInstalled = false;
 static char g_msg[128] = "Cbuf not available";
 
 // Guards g_msg plus the shared player snapshot (g_players / g_playerCount).
@@ -50,7 +64,16 @@ bool console::init(uint64_t base, uint64_t rva) {
     return true;
 }
 
-void console::shutdown() { g_Cbuf = nullptr; }
+void console::shutdown() {
+    if (g_partyHookInstalled && g_gameBase) {
+        MH_DisableHook((void*)(g_gameBase + kPartyModeFnRva));
+        MH_RemoveHook((void*)(g_gameBase + kPartyModeFnRva));
+        MH_DisableHook((void*)(g_gameBase + kReadyCountFnRva));
+        MH_RemoveHook((void*)(g_gameBase + kReadyCountFnRva));
+        g_partyHookInstalled = false;
+    }
+    g_Cbuf = nullptr;
+}
 bool console::available() { return g_Cbuf != nullptr || isIw7(); }
 
 // ---- IW7 (CUSA04762 / 1.25, IDB base 0x400000) ----------------------------
@@ -59,8 +82,8 @@ bool console::available() { return g_Cbuf != nullptr || isIw7(); }
 //   the game itself calls sub_1107B80(0, "disconnect") on match end.
 //   qword_1FD3FD8 holds a pointer to the cg_fov dvar; its float value is read
 //   with `vmovss xmm0, [rax+30h]` in the scoreboard/overlay code.
-static constexpr uint64_t IW7_CBUF_ADDR   = 0x1107B80ULL;
-static constexpr uint64_t IW7_CGFOV_SLOT  = 0x1FD3FD8ULL;
+static constexpr uint64_t IW7_CBUF_ADDR   = offsets::IW7_CBUF_ADDR;
+static constexpr uint64_t IW7_CGFOV_SLOT  = offsets::IW7_CGFOV_SLOT;
 static constexpr uint32_t IW7_DVAR_VAL_OFF = 0x30;
 
 static uint64_t iw7Addr(uint64_t a) {
@@ -316,7 +339,7 @@ const char* console::featureName(int i) {
 // Matched by name so reordering entries can't desync the header.
 const char* console::featureSection(int i) {
     static const char* const kFirst[] = {
-        "UNLOCK ALL (keys + salvage)", "Force start ZM match", "Level 55 (rank)",
+        "UNLOCK ALL LOOT (variants/camos)", "Force start ZM match", "Level 55 (rank)",
         "Restore dvars", "Run custom cmd.txt"
     };
     static const char* const kLabel[] = { "SESSION", "SESSION", "STATS", "UTILITIES", "CUSTOM" };
@@ -414,9 +437,9 @@ int console::runFile() {
 // BO2 client array: global pointer at RVA 0x2793518, 320256-byte records,
 // display name at +22456 (verified against the 1.11 decomp). The pointer is
 // only allocated while a match is active, so this returns 0 in a lobby.
-static constexpr uint64_t kClientArrayGlobalRva = 0x2793518ULL;
-static constexpr uint64_t kClientRecordSize     = 320256ULL;
-static constexpr uint64_t kClientNameOffset     = 22456ULL;
+static constexpr uint64_t kClientArrayGlobalRva = offsets::T6_CLIENT_ARRAY_GLOBAL_RVA;
+static constexpr uint64_t kClientRecordSize     = offsets::T6_CLIENT_RECORD_SIZE;
+static constexpr uint64_t kClientNameOffset     = offsets::T6_CLIENT_NAME_OFFSET;
 static constexpr int      kMaxClients           = 8;
 
 // IW7 can report up to 18 clients in one snapshot, T6 up to 8. Both games
@@ -435,6 +458,8 @@ static const console::PlayerInfo* playerUnlocked(int i) {
 static void copyGameName(char* dst, size_t cap, uint64_t addr) {
     dst[0] = '\0';
     if (!addr || cap == 0) return;
+    uintptr_t a = (uintptr_t)addr;
+    if (readableEnd(a, cap) < a + cap) return;
     const char* src = reinterpret_cast<const char*>(addr);
     size_t n = 0;
     for (; n + 1 < cap; ++n) {
@@ -448,8 +473,8 @@ static void copyGameName(char* dst, size_t cap, uint64_t addr) {
 // IW7 client array (from default.elf.c): qword_7ADDC20[18] is an array of 18
 // pointers to client_t; count at 0x7ADDCB0. Name at client+1188 (char[32]),
 // connection state at client+8 (uint8, >=3 connected, ==5 active).
-static constexpr uint64_t kIW7ClientArrayRva = 0x3ADDC20ULL; // 0x7ADDC20 - 0x400000
-static constexpr uint64_t kIW7ClientCountRva = 0x3ADDCB0ULL; // 0x7ADDCB0 - 0x400000
+static constexpr uint64_t kIW7ClientArrayRva = offsets::IW7_CLIENT_ARRAY_RVA;
+static constexpr uint64_t kIW7ClientCountRva = offsets::IW7_CLIENT_COUNT_RVA;
 
 // Caller must hold g_consoleMutex. Writes the shared snapshot directly; the
 // public refreshPlayers() owns the lock so this never re-locks.
@@ -502,13 +527,16 @@ int console::refreshPlayers() {
     if (isIw7())
         return g_playerCount = refreshPlayersIW7Unlocked();
 
-    uint64_t array = *(uint64_t*)(uintptr_t)(g_gameBase + kClientArrayGlobalRva);
+    uint64_t array = 0;
+    if (!safeGameRead(g_gameBase + kClientArrayGlobalRva, &array, sizeof(array)))
+        return 0;
     // Heap pointers on ORBIS are low addresses; reject anything implausible.
     if (array < 0x100000ULL || array > 0x90000000ULL) return 0;
 
     for (int i = 0; i < kMaxClients && g_playerCount < kMaxPlayers; ++i) {
         uint64_t rec = array + (uint64_t)i * kClientRecordSize;
-        int state = *(int*)(uintptr_t)rec;
+        int state = 0;
+        if (!safeGameRead(rec, &state, sizeof(state))) continue;
         if (state < 3) continue; // not connected
         char name[64];
         copyGameName(name, sizeof(name), rec + kClientNameOffset);
@@ -630,11 +658,9 @@ bool console::playerKick(int i) {
 // refuses to force-start a populated party and the lobby readiness gate stays
 // active. Clearing it makes xpartygo start immediately. We restore the original
 // flags shortly after so normal party behaviour is unaffected.
-static constexpr uint64_t kPartyStateFlagsRva = 0x242F158ULL;
-static constexpr uint64_t kPartyModeFnRva     = 0x36F230ULL;
-static constexpr uint64_t kReadyCountFnRva   = 0x1352E0ULL;
-static constexpr uint64_t kPlayerCountFnRva  = 0x1340B0ULL;
-static constexpr uint64_t kPartyStructPtrRva  = 0x1095FA8ULL;
+static constexpr uint64_t kPartyStateFlagsRva = offsets::T6_PARTY_STATE_FLAGS_RVA;
+static constexpr uint64_t kPlayerCountFnRva  = offsets::T6_PLAYER_COUNT_FN_RVA;
+static constexpr uint64_t kPartyStructPtrRva  = offsets::T6_PARTY_STRUCT_PTR_RVA;
 static constexpr uint32_t kCountdownDeadlineOff = 41276; // party + 0xA154
 static uint32_t g_savedPartyFlags = 0;
 static uint64_t g_partyStruct = 0;
@@ -648,7 +674,6 @@ typedef long long (*CountFn)(void*); // sub_1340B0 / sub_1352E0
 static PartyModeFn g_origPartyMode = nullptr;
 static CountFn g_origReadyCount = nullptr;
 static CountFn g_origPlayerCount = nullptr;
-static bool g_partyHookInstalled = false;
 static bool g_forcePartyMode = false;
 
 bool console::forceStartActive() {
@@ -673,7 +698,11 @@ static long long hookReadyCount(void* party) {
 
 static bool installPartyHook(uint64_t base) {
     if (g_partyHookInstalled) return true;
-    MH_Initialize();
+    MH_STATUS initSt = MH_Initialize();
+    if (initSt != MH_OK && initSt != MH_ERROR_ALREADY_INITIALIZED) {
+        dbgPrint("[cbuf] MH_Initialize FAILED: %d", (int)initSt);
+        return false;
+    }
     void* target = (void*)(base + kPartyModeFnRva);
     MH_STATUS st = MH_CreateHook(target, (void*)&hookPartyMode, (void**)&g_origPartyMode);
     if (st != MH_OK && st != MH_ERROR_ALREADY_CREATED) {
@@ -688,8 +717,15 @@ static bool installPartyHook(uint64_t base) {
 
     // Ready-count hooks: lie to the readiness gate so all players count ready.
     void* rcTarget = (void*)(base + kReadyCountFnRva);
-    if (MH_CreateHook(rcTarget, (void*)&hookReadyCount, (void**)&g_origReadyCount) == MH_OK)
-        MH_EnableHook(rcTarget);
+    MH_STATUS rcSt = MH_CreateHook(rcTarget, (void*)&hookReadyCount,
+                                   (void**)&g_origReadyCount);
+    if (rcSt == MH_OK) rcSt = MH_EnableHook(rcTarget);
+    if (rcSt != MH_OK) {
+        dbgPrint("[cbuf] ready-count hook FAILED: %d", (int)rcSt);
+        MH_DisableHook(target);
+        MH_RemoveHook(target);
+        return false;
+    }
     // Keep a direct pointer to the real count function (no hook needed).
     g_origPlayerCount = reinterpret_cast<CountFn>((unsigned long long)(base + kPlayerCountFnRva));
 
@@ -711,7 +747,8 @@ bool console::forceStartZombies() {
         g_forcePartyMode = false;
         // The party struct can be freed/reallocated on map change. Only
         // restore while the live pointer still matches the one we patched.
-        uint64_t liveParty = *(uint64_t*)((unsigned long long)(g_gameBase + kPartyStructPtrRva));
+        uint64_t liveParty = 0;
+        safeGameRead(g_gameBase + kPartyStructPtrRva, &liveParty, sizeof(liveParty));
         if (liveParty == g_partyStruct && liveParty > 0x100000ULL &&
             liveParty < 0x90000000ULL && g_savedCountdown) {
             uint32_t* deadline = reinterpret_cast<uint32_t*>(
@@ -738,10 +775,11 @@ bool console::forceStartZombies() {
 
     uint32_t* flags = reinterpret_cast<uint32_t*>(
         (unsigned long long)(g_gameBase + kPartyStateFlagsRva));
-    g_savedPartyFlags = *flags;
-    *flags = g_savedPartyFlags & ~4u; // party/host gate off
+    if (safeGameRead(g_gameBase + kPartyStateFlagsRva, &g_savedPartyFlags,
+                     sizeof(g_savedPartyFlags)))
+        *flags = g_savedPartyFlags & ~4u; // party/host gate off
 
-    g_partyStruct = *(uint64_t*)((unsigned long long)(g_gameBase + kPartyStructPtrRva));
+    safeGameRead(g_gameBase + kPartyStructPtrRva, &g_partyStruct, sizeof(g_partyStruct));
     if (g_partyStruct > 0x100000ULL && g_partyStruct < 0x90000000ULL) {
         uint32_t* deadline = reinterpret_cast<uint32_t*>(
             (unsigned long long)(g_partyStruct + kCountdownDeadlineOff));
@@ -766,8 +804,11 @@ bool console::forceStartZombies() {
 
 void console::tick() {
     if (!g_forceAllReady || !g_gameBase) return;
-    uint64_t party = *(uint64_t*)((unsigned long long)(g_gameBase + kPartyStructPtrRva));
+    uint64_t party = 0;
+    safeGameRead(g_gameBase + kPartyStructPtrRva, &party, sizeof(party));
     if (party <= 0x100000ULL || party >= 0x90000000ULL) return;
+    // The dump reads up to +41288 and the ready writes up to +328*8+569.
+    if (readableEnd(party, 41288) < party + 41288) return;
     uint8_t* p = reinterpret_cast<uint8_t*>(party);
 
     // One dump per second while forced, so we can see what Ready Up changes.

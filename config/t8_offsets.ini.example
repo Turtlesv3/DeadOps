@@ -16,7 +16,7 @@ pool_offset=0x4A501C0
 #   file.data = compiled .gscc file path
 #
 # You need the correct name hash for the script you want to replace. Tools like
-# the AIO-PRX opcode dump / XAsset dump can list (hash -> name) pairs.
+# XAsset/opcode dump tools can list (hash -> name) pairs.
 
 name=Main Menu
 hash=0

@@ -45,3 +45,43 @@ int gh_write(void* source, uint64_t destination, uint32_t nbytes) {
     rw.length = nbytes;
     return gh_cmd(GOLDHEN_SDK_CMD_PROCESS_RW, &rw);
 }
+
+uint32_t gh_version(void) {
+    return (uint32_t)gh_cmd(GOLDHEN_SDK_CMD_VERSION, nullptr);
+}
+
+int gh_klog(const char* message) {
+    return gh_cmd(GOLDHEN_SDK_CMD_KLOG, (void*)message);
+}
+
+int gh_jailbreak(struct jailbreak_backup* jb) {
+    return gh_cmd(GOLDHEN_SDK_CMD_JAILBREAK, jb);
+}
+
+int gh_unjailbreak(struct jailbreak_backup* jb) {
+    if (!jb) return -1;
+    return gh_cmd(GOLDHEN_SDK_CMD_UNJAILBREAK, jb);
+}
+
+int gh_prx_load(const char* process_name, const char* prx_path, uint64_t* res) {
+    struct proc_prx_load args;
+    memset(&args, 0, sizeof(args));
+    if (process_name)
+        strncpy(args.process_name, process_name, sizeof(args.process_name) - 1);
+    if (prx_path)
+        strncpy(args.prx_path, prx_path, sizeof(args.prx_path) - 1);
+    int rc = gh_cmd(GOLDHEN_SDK_CMD_PROCESS_PRX_LOAD, &args);
+    if (res) *res = args.res;
+    return rc;
+}
+
+int gh_prx_unload(const char* process_name, uint64_t prx_handle, uint64_t* res) {
+    struct proc_prx_unload args;
+    memset(&args, 0, sizeof(args));
+    if (process_name)
+        strncpy(args.process_name, process_name, sizeof(args.process_name) - 1);
+    args.prx_handle = prx_handle;
+    int rc = gh_cmd(GOLDHEN_SDK_CMD_PROCESS_PRX_UNLOAD, &args);
+    if (res) *res = args.res;
+    return rc;
+}

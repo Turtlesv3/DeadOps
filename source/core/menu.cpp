@@ -1,5 +1,6 @@
 #include "menu.hpp"
 #include "headers.hpp"
+#include "config.hpp"
 #include "definitions.hpp"
 #include "utilities.hpp"
 #include "t7_spt.h"
@@ -10,21 +11,24 @@
 #include "overlay.hpp"
 #include "console.hpp"
 
+#include "ui/menu.hpp"
+
 #include <atomic>
 
 #include <kernel.h>
 #include <pad.h>
 #include <user_service.h>
 
+
+// backend data. Our scePadReadState hook sees the real frame state, so mirror it
+// there or ImGui navigation never sees a controller.
+#include <liborbisrender.h>
+
 // Shutdown coordination shared with main.cpp. Defined there; the pad hook
 // increments the in-flight count so stop_thread can drain hooks before it
 // destroys the menu mutexes this file owns.
 extern std::atomic<bool> g_shuttingDown;
 extern std::atomic<int> g_inFlightHooks;
-
-// Only OPTIONS is still handled here; all menu/overlay buttons are processed
-// by overlay::handlePadInput.
-constexpr uint32_t BTN_OPTIONS = SCE_PAD_BUTTON_OPTIONS; // 0x00000008
 
 namespace menu {
 
@@ -55,6 +59,7 @@ struct ScriptItem {
     char display[256];
     bool active;
     bool compiled;   // true if file has compiled GSC magic, false = source
+    bool group;      // T5/T6: one toggle drives every file in the mode tree
     int configIndex;
 };
 
@@ -97,18 +102,13 @@ static void setPathEnabled(const char* path, bool enabled) {
 }
 
 static int g_selected = 0;
-static bool g_inputsEnabled = true;
 static uint32_t g_prevButtons = 0;
 static int g_prevTouch = 0;
-static bool g_initialized = false;
+static std::atomic<bool> g_initialized{false};
 
 // scePadReadState hook
 declareDetour(scePadReadState);
 static int32_t (*scePadReadState_s)(int32_t handle, ScePadData* data) = nullptr;
-
-static bool isPressed(uint32_t prev, uint32_t cur, uint32_t mask) {
-    return (cur & mask) == mask && (prev & mask) != mask;
-}
 
 // Neutralize pad data so navigating the menu doesn't move/turn the character.
 // Digital buttons are always swallowed. Analog sticks/triggers are only
@@ -130,7 +130,7 @@ static void blockGameInput(ScePadData* data) {
 static bool shouldBlockForMenu() {
     // Game input is blocked ONLY while the on-screen overlay is visible (the
     // menu owns the controller in that mode). When the overlay is hidden, game
-    // input is never touched — holding LB / any button during gameplay is 100%
+    // input is never touched â€” holding LB / any button during gameplay is 100%
     // passed through to the game. The only out-of-overlay action is L1+TRIANGLE
     // to re-open, which needs no input suppression.
     return overlay::isVisible();
@@ -188,13 +188,83 @@ struct SceKernelDirentMenu {
     uint32_t d_fileno; uint16_t d_reclen; uint8_t d_type; uint8_t d_namlen; char d_name[256];
 };
 
-// Add a script file as a menu item. `sub` (when set) is the single folder
-// level below the mode root, kept in the display so folder-based injection is
-// visible without a deep tree.
+// T5/T6: the whole source tree is driven by ONE menu toggle. The scan
+// collects every discovered script path here; enabling the group flags all of
+// them active so the asset detour compiles/injects each file when the game
+// asks for it. No per-file enable/disable in the GUI.
+static char g_groupPaths[64][512];
+static int g_groupPathCount = 0;
+static bool g_inGroupFolder = false;
+
+// First-level folder name to drop when turning a file's location into an engine
+// asset path. Menu/root folders get dropped; real asset roots (maps, scripts,
+// ...) are kept because the game requests those paths verbatim.
+static char g_groupStrip[128] = { 0 };
+
+struct GroupOverride { char asset[512]; char disk[512]; };
+static GroupOverride g_groupOverrides[64];
+static int g_groupOverrideCount = 0;
+
+static bool isAssetRootFolder(const char* n) {
+    static const char* kRoots[] = {
+        "maps", "scripts", "ui", "materials", "localization",
+        "weapons", "xmodel", "xanim", "fx", "sound"
+    };
+    for (const char* r : kRoots)
+        if (!strcasecmp(n, r)) return true;
+    return false;
+}
+
+bool getGroupOverride(const char* assetName, char* out, int cap) {
+    if (!assetName || !out || cap <= 0) return false;
+    // refresh() rebuilds this table on the pad hook; the DB hook reads it
+    // here. Keep count and entries from the same generation.
+    scePthreadMutexLock(&g_menuLock);
+    for (int i = 0; i < g_groupOverrideCount; ++i) {
+        if (!strcasecmp(g_groupOverrides[i].asset, assetName)) {
+            snprintf(out, (size_t)cap, "%s", g_groupOverrides[i].disk);
+            scePthreadMutexUnlock(&g_menuLock);
+            return true;
+        }
+    }
+    scePthreadMutexUnlock(&g_menuLock);
+    return false;
+}
+
+// Add a script file as a menu item. Files under "maps" feed the all-in-one
+// group; root files become individual options (entry script only).
 static void addScriptFile(const char* folder, const char* sub, const char* name) {
+    char full[512];
+    snprintf(full, sizeof(full), "%s/%s", folder, name);
+
+    if (g_inGroupFolder) {
+        if (g_groupPathCount < (int)(sizeof(g_groupPaths)/sizeof(g_groupPaths[0]))) {
+            strncpy(g_groupPaths[g_groupPathCount], full, sizeof(g_groupPaths[0]) - 1);
+            g_groupPaths[g_groupPathCount][sizeof(g_groupPaths[0]) - 1] = '\0';
+            ++g_groupPathCount;
+        }
+        // Derive the engine asset path from the structure inside this folder.
+        const char* rel = sub ? sub : "";
+        size_t stripLen = strlen(g_groupStrip);
+        char assetRel[512];
+        if (stripLen && !strncasecmp(rel, g_groupStrip, stripLen) &&
+            rel[stripLen] == '/')
+            snprintf(assetRel, sizeof(assetRel), "%s/%s", rel + stripLen + 1, name);
+        else
+            snprintf(assetRel, sizeof(assetRel), "%s%s%s", rel, rel[0] ? "/" : "", name);
+
+        if (g_groupOverrideCount < (int)(sizeof(g_groupOverrides)/sizeof(g_groupOverrides[0]))) {
+            GroupOverride* o = &g_groupOverrides[g_groupOverrideCount++];
+            snprintf(o->asset, sizeof(o->asset), "%s", assetRel);
+            snprintf(o->disk, sizeof(o->disk), "%s", full);
+        }
+        return;
+    }
+
     if (g_itemCount >= (int)(sizeof(g_items)/sizeof(g_items[0]))) return;
+
     ScriptItem* item = &g_items[g_itemCount++];
-    snprintf(item->path, sizeof(item->path), "%s/%s", folder, name);
+    snprintf(item->path, sizeof(item->path), "%s", full);
     item->compiled = isCompiledGsc(item->path);
     if (sub && *sub)
         snprintf(item->display, sizeof(item->display), "%s/%s [%s]", sub, name,
@@ -203,6 +273,7 @@ static void addScriptFile(const char* folder, const char* sub, const char* name)
         snprintf(item->display, sizeof(item->display), "%s [%s]", name,
                  item->compiled ? "GSC" : "SRC");
     item->active = pathEnabled(item->path);
+    item->group = false;
     item->configIndex = -1;
 }
 
@@ -235,36 +306,64 @@ static void scanOneDirectory(const char* dir, const char* sub) {
     }
 }
 
-// Scan the mode folder plus ONE level of subfolders. Files directly in the
-// mode folder show just their name; files one level down show "subdir/name".
-// Deeper nesting is not descended into (keeps the treeview to one folder level).
-static void scanFolder(const char* folder) {
-    // Files in the mode root.
-    scanOneDirectory(folder, nullptr);
-    // Files in immediate subfolders only.
-    int dfd = sceKernelOpen(folder, SCE_KERNEL_O_RDONLY | SCE_KERNEL_O_DIRECTORY, 0);
-    if (dfd < 0) return;
+// Walk the mode folder recursively (bounded) so nested source trees are visible.
+// `dir` is the real on-disk path used for injection; `rel` is the display path
+// relative to the mode root, so a file at t6/mp/maps/mp/gametypes/x.gsc shows as
+// "maps/mp/gametypes/x.gsc [SRC]" instead of being invisible. The depth cap and
+// the g_items ceiling keep a malformed/recursive tree from running away.
+static void scanTree(const char* dir, const char* rel, int depth, bool inGroup,
+                     const char* strip) {
+    if (depth > 6 || g_itemCount >= (int)(sizeof(g_items)/sizeof(g_items[0])))
+        return;
+
+    bool oldInGroup = g_inGroupFolder;
+    char oldStrip[sizeof(g_groupStrip)];
+    memcpy(oldStrip, g_groupStrip, sizeof(oldStrip));
+    g_inGroupFolder = inGroup;
+    if (inGroup && depth == 1)
+        snprintf(g_groupStrip, sizeof(g_groupStrip), "%s", strip ? strip : "");
+    scanOneDirectory(dir, rel);
+
+    int dfd = sceKernelOpen(dir, SCE_KERNEL_O_RDONLY | SCE_KERNEL_O_DIRECTORY, 0);
+    if (dfd < 0) { g_inGroupFolder = oldInGroup; memcpy(g_groupStrip, oldStrip, sizeof(oldStrip)); return; }
     char buffer[8192];
     int bytes = sceKernelGetdents(dfd, buffer, sizeof(buffer));
     sceKernelClose(dfd);
-    if (bytes <= 0) return;
+    if (bytes <= 0) { g_inGroupFolder = oldInGroup; memcpy(g_groupStrip, oldStrip, sizeof(oldStrip)); return; }
+
     int offset = 0;
     while (offset + 8 <= bytes && g_itemCount < (int)(sizeof(g_items)/sizeof(g_items[0]))) {
         SceKernelDirentMenu* entry = (SceKernelDirentMenu*)(buffer + offset);
         if (entry->d_reclen < 8 || offset + entry->d_reclen > bytes) break;
         entry->d_name[entry->d_namlen] = '\0';
         if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) {
-            char sub[640];
-            snprintf(sub, sizeof(sub), "%s/%s", folder, entry->d_name);
+            char subPath[640];
+            snprintf(subPath, sizeof(subPath), "%s/%s", dir, entry->d_name);
             SceKernelStat st;
-            if (sceKernelStat(sub, &st) >= 0 && SCE_KERNEL_S_ISDIR(st.st_mode))
-                scanOneDirectory(sub, entry->d_name);
+            if (sceKernelStat(subPath, &st) >= 0 && SCE_KERNEL_S_ISDIR(st.st_mode)) {
+                char subRel[512];
+                if (rel && *rel)
+                    snprintf(subRel, sizeof(subRel), "%s/%s", rel, entry->d_name);
+                else
+                    snprintf(subRel, sizeof(subRel), "%s", entry->d_name);
+                const char* stripName = isAssetRootFolder(entry->d_name)
+                    ? "" : entry->d_name;
+                scanTree(subPath, subRel, depth + 1, true,
+                         inGroup ? strip : stripName);
+            }
         }
         offset += entry->d_reclen;
     }
+    g_inGroupFolder = oldInGroup;
+    memcpy(g_groupStrip, oldStrip, sizeof(oldStrip));
+}
+
+static void scanFolder(const char* folder) {
+    scanTree(folder, "", 0, false, "");
 }
 
 void refresh() {
+    config::reloadIfChanged(); // pick up deadops.ini edits without a reload
     if (!g_game) return;
     static int s_lastLoggedCount = -1;
     scePthreadMutexLock(&g_menuLock);
@@ -287,6 +386,7 @@ void refresh() {
             snprintf(item->display, sizeof(item->display), "%s [%s]", m->name, modeTag);
             snprintf(item->path, sizeof(item->path), "%s", m->dataPath);
             item->active = t7_spt::isApplied(i);
+            item->group = false;
             item->configIndex = i;
         }
     } else if (isT8()) {
@@ -301,6 +401,7 @@ void refresh() {
                      item->compiled ? "GSC" : "SRC");
             snprintf(item->path, sizeof(item->path), "%s", s->dataPath);
             item->active = t8::isApplied(i);
+            item->group = false;
             item->configIndex = i;
         }
     } else if (isT9()) {
@@ -315,6 +416,7 @@ void refresh() {
             snprintf(item->display, sizeof(item->display), "%s [%s]", s->name, modeTag);
             snprintf(item->path, sizeof(item->path), "%s", s->dataPath);
             item->active = t9::isApplied(i);
+            item->group = false;
             item->configIndex = i;
         }
     } else if (isIw7()) {
@@ -331,11 +433,33 @@ void refresh() {
             // IW7: derive the real injected state from the injector so the ON/OFF
             // badge and the CROSS smart-toggle stay correct across refresh/open.
             item->active = iw7::isApplied(i);
+            item->group = false;
             item->configIndex = i;
         }
     } else {
+        // T5/T6: root files become individual choices; the "maps" subtree
+        // becomes one all-in-one option. Both appear together, in every mode.
+        g_groupPathCount = 0;
+        g_groupOverrideCount = 0;
+        g_itemCount = 0;
         scanFolder(g_game->folder);
+
+        if (g_groupPathCount > 0) {
+            ScriptItem* item = &g_items[g_itemCount++];
+            snprintf(item->path, sizeof(item->path), "%s/maps", g_game->folder);
+            snprintf(item->display, sizeof(item->display), "INJECT ALL (%d files)",
+                     g_groupPathCount);
+            item->compiled = false;
+            item->group = true;
+            item->configIndex = -1;
+            bool allOn = true;
+            for (int i = 0; i < g_groupPathCount; ++i) {
+                if (!pathEnabled(g_groupPaths[i])) { allOn = false; break; }
+            }
+            item->active = allOn;
+        }
     }
+
     // Preserve the highlight across refresh (CIRCLE). Resetting to 0 made the
     // GUI jump to the top on every refresh. Keep it if still in range.
     if (g_itemCount > 0 && oldSelected >= 0 && oldSelected < g_itemCount)
@@ -343,7 +467,7 @@ void refresh() {
     else
         g_selected = 0;
 
-    // Only log the menu count when it actually changes — refresh runs on every
+    // Only log the menu count when it actually changes â€” refresh runs on every
     // CIRCLE press, so logging unconditionally flooded the log.
     if (g_itemCount != s_lastLoggedCount) {
         menuLog("%d menu(s) configured", g_itemCount);
@@ -373,30 +497,72 @@ static void injectSelected() {
     if (g_itemCount == 0 || g_selected >= g_itemCount) return;
     ScriptItem* item = &g_items[g_selected];
     if (isT7() && item->configIndex >= 0) {
+        t7_spt::reloadConfig(); // re-scan the folder so a new/edited file is seen
         t7_spt::logSlotStatus();
         char status[128];
         bool ok = t7_spt::applyMenu(item->configIndex, status, sizeof(status));
         syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
     } else if (isT8() && item->configIndex >= 0) {
+        t8::reloadConfig();
         t8::logStatus();
         char status[128];
         bool ok = t8::apply(item->configIndex, status, sizeof(status));
         syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
     } else if (isT9() && item->configIndex >= 0) {
+        // reloadConfig() re-reads the staged file and compares its content hash,
+        // then reinstalls if it changed. apply() alone would reuse stale bytes.
+        t9::reloadConfig();
         t9::logStatus();
         char status[128];
         bool ok = t9::apply(item->configIndex, status, sizeof(status));
         syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
     } else if (isIw7() && item->configIndex >= 0) {
+        iw7::reloadConfig();
         iw7::logStatus();
         char status[128];
         bool ok = iw7::apply(item->configIndex, status, sizeof(status));
         syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
     } else {
+        // Every T5/T6 inject must re-read from disk. Bump the cache generation
+        // so the lazy detour cannot serve bytes compiled before this edit.
+        invalidateScriptCache();
+        if (item->group) {
+            int okCount = 0;
+            int precompiled = 0;
+            int willCompile = 0;
+            for (int i = 0; i < g_groupPathCount; ++i) {
+                const char* path = g_groupPaths[i];
+                const char* base = strrchr(path, '/');
+                base = base ? base + 1 : path;
+
+                // A file with the compiled GSC magic goes in as-is. A text
+                // source is validated now, then compiled by the detour when
+                // the game requests that asset.
+                if (isCompiledGsc(path)) {
+                    ++okCount;
+                    ++precompiled;
+                    menuLog("  %s -> PRECOMPILED", base);
+                } else {
+                    char status[256];
+                    if (compileSourceNow(path, base, status, sizeof(status))) {
+                        ++okCount;
+                        ++willCompile;
+                        menuLog("  %s -> WILL COMPILE (%s)", base, status);
+                    } else {
+                        menuLog("  %s -> FAILED: %s", base, status);
+                    }
+                }
+                setPathEnabled(path, true);
+            }
+            item->active = true;
+            menuLog("enabled INJECT ALL: %d/%d ok (%d precompiled, %d will compile)",
+                    okCount, g_groupPathCount, precompiled, willCompile);
+            return;
+        }
         // T5/T6 folder-scan mode. If this is an uncompiled source file, compile
         // it now so we catch syntax errors immediately and give real feedback.
         // The asset detour will do the cached compile/inject when the game asks
@@ -439,18 +605,40 @@ static void unloadSelected() {
         syncAppliedStatesLocked();
         menuLog("unload %s: %s", item->display, ok ? "OK" : "FAILED");
     } else {
+        invalidateScriptCache(); // next enable re-reads whatever is on disk now
+        if (item->group) {
+            for (int i = 0; i < g_groupPathCount; ++i)
+                setPathEnabled(g_groupPaths[i], false);
+            item->active = false;
+            menuLog("disabled INJECT ALL (%d files)", g_groupPathCount);
+            return;
+        }
         item->active = false;
         setPathEnabled(item->path, false);
         menuLog("disabled: %s", item->display);
     }
 }
 
-// Hooked scePadReadState — called by the game with its own handle/data.
+// Hooked scePadReadState â€” called by the game with its own handle/data.
 // (Named scePadReadState_h to match the createDetour macro.)
 static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
     PadInFlightGuard inFlight;
-    int32_t ret = scePadReadState_s(handle, data);
+    // Trampoline stays mapped after detach; capture it before shared state.
+    auto trampoline = scePadReadState_s;
+    int32_t ret = trampoline(handle, data);
     if (ret < 0 || !data) return ret;
+
+    // Keep ImGui's Orbis backend fed from the same pad frame we already hooked.
+    // Only connected frames are real input; also populate liborbisutil's analog,
+    // trigger and touch globals, which the ImGui backend reads separately.
+    // monitor() lives in the prebuilt liborbisutil.a and dereferences its
+    // video_data global, which is only set by pad::initialize(). Calling it
+    // here would double-hook scePadReadState, so only mirror the raw frame
+    // state into ImGui's backend.
+    if (data->connected) {
+        if (auto* bd = ImGui_ImplOrbis_GetBackendData())
+            memcpy(&bd->m_sce_pad, data, sizeof(ScePadData));
+    }
 
     // Once shutdown starts, stop touching menu/overlay state (their mutexes
     // are about to be destroyed). The real pad state still passes through.
@@ -484,12 +672,7 @@ static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
     }
     else if (ovlVisible) {
         // The overlay owns all input while visible (tabs, config, actions).
-        if (isPressed(g_prevButtons, buttons, BTN_OPTIONS)) {
-            g_inputsEnabled = !g_inputsEnabled;
-            menuLog("menu input listening %s", g_inputsEnabled ? "ON" : "OFF");
-        } else if (g_inputsEnabled) {
-            overlay::handlePadInput(buttons, g_prevButtons, touchNum);
-        }
+        overlay::handlePadInput(buttons, g_prevButtons, touchNum);
     }
 
     // Swallow pad state while the overlay owns the controller so navigating
@@ -609,6 +792,15 @@ static void setMessage(const char* fmt, ...) {
     scePthreadMutexLock(&g_messageLock);
     snprintf(g_lastMessage, sizeof(g_lastMessage), "%s", body);
     scePthreadMutexUnlock(&g_messageLock);
+
+    // Mirror the status into a timed corner notification.
+    deadops_ui::color tone = deadops_ui::kToastInfo;
+    if (strstr(body, "FAILED") || strstr(body, "ERROR") || strstr(body, "failed"))
+        tone = deadops_ui::kToastBad;
+    else if (strstr(body, "OK") || strstr(body, "saved") || strstr(body, "refreshed") ||
+             strstr(body, "enabled") || strstr(body, "injected"))
+        tone = deadops_ui::kToastGood;
+    deadops_ui::toast(body, tone);
 }
 
 void overlayInject() {

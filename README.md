@@ -14,6 +14,8 @@ Open `source/DeadOps.sln` with the ORBIS SDK installed. No paths are baked in:
 
 - Set `SCE_ORBIS_SDK_DIR` to your SDK root, or set the MSBuild property `OrbisSdkRoot` in a local user property sheet. The build stops with a clear message if neither is set.
 - `source/compiler/build.sh` also reads `SCE_ORBIS_SDK_DIR`.
+- Python (`python.exe` on PATH) is required by the post-build signing step. `curl` is used by the optional upload step.
+- Static libraries built from vendored source (`liborbisrender.a`, `liborbisutil.a`, `libMinhook.a`) are **not** tracked. Run `source\tools\build_vendor.bat` once after cloning to build and install them into `source\vendor\lib`. SDK-generated link stubs and `fmtlib.a` are tracked because they have no build project here.
 - Auto-upload is configured locally: copy `source/tools/upload_local.conf.example` to `upload_local.conf` in the same folder and set your console address. That file is gitignored, so your console details never enter the repo. `DEADOPS_PS4_HOST`, `DEADOPS_PS4_HOST2` and `DEADOPS_PS4_FTP_PORT` override it. Without either, the build simply skips the upload.
 
 The post-build step always signs the PRX into `DeadOps.sprx`; the upload runs automatically when a console is configured.
@@ -61,26 +63,26 @@ DeadOps renders an in-game ImGui overlay by hooking the GPU flip pipeline (works
 
 | Button (menu open) | Action |
 |---|---|
-| UP / DOWN | Navigate (also LEFT / RIGHT) |
-| R3 | Inject selected |
-| CROSS | Smart toggle (inject / unload) |
-| SQUARE | Unload selected |
-| CIRCLE | Refresh list |
-| TRIANGLE | Hide menu (game control returns) |
-| OPTIONS | Input listening on/off |
+| D-PAD UP / DOWN | Navigate |
+| D-PAD LEFT / RIGHT | Adjust the selected value |
+| CROSS | Select / toggle |
+| CIRCLE | Back one level; at the root, close the menu |
+| L1 / R1 | Previous / next tab |
 
-To re-open the menu after hiding it: **L1 + TRIANGLE**. All other actions work only while the menu is open.
+**L1 + TRIANGLE** (or the bind set in CONFIG) toggles the menu open and closed.
+Closing it returns full control to the game. All other actions work only while
+the menu is open.
 
 **Injection is manual only.** On T7, wait until the game is fully loaded (the overlay delays its own init by 8s to avoid a load hang) before injecting.
 
 On T5/T6, the menu scans `.gsc`/`.csc`/`.gscc` files in the current game folder; the built-in T6 compiler handles uncompiled source.
 
 ### Overlay config
-Copy `config/overlay.ini.example` to `/data/DeadOps/overlay.ini` to customize:
-- `enabled` — 0 disables the overlay (log menu still works)
-- `pos_x` / `pos_y` — window position
-- `font_size` — font size in pixels
-- `t7_delay_ms` — T7 startup delay before hooking render (default 8000; increase if BO3 hangs on loading)
+All settings live in a single file, `/data/DeadOps/deadops.ini`, created on
+first boot. Edit it from the in-game CONFIG menu (DISPLAY / LAYOUT / INPUT /
+GAME / SYSTEM / MAINTENANCE), or change the file on the console directly —
+edits are picked up without reloading the plugin. Use **SAVE CONFIG** in the
+menu to write changes back.
 
 ## Auto-detection
 DeadOps now reads your game's `TITLE_ID` from `/app0/sce_sys/param.sfo` to detect the title automatically. Known title ID prefixes:
@@ -107,6 +109,40 @@ If your region uses a different title ID, add the prefix to `detectGameByTitleId
 - Config: `/data/DeadOps/t8/t8_offsets.ini` (see `config/t8_offsets.ini.example`). Set `pool_offset` for your BO4 version (default `0x4A501C0`), and list scripts with `name`, `hash` (or `index`), and `file.data`.
 - BO4 offsets are **version-specific and unverified** — you'll need the correct `pool_offset` and target name hashes for your executable (XAsset/opcode dump tools can list hash→name pairs).
 - Only **pre-compiled** `.gscc` files are supported.
+
+## Tools
+
+- **Force Host (BO2)** — a `FORCE HOST` toggle in both the ImGui **SCRIPTS** and
+  **TOOLS** tabs for T6 SP/MP/ZM. It writes the host-selection patch and restores
+  the original bytes when switched off. Patch sets are build-specific.
+
+## Supported games
+
+| Game | Mode | Scripts folder |
+|---|---|---|
+| Black Ops 1 (T5) | SP / MP | `/data/DeadOps/t5/sp`, `/data/DeadOps/t5/mp` |
+| Black Ops 2 (T6) | SP / ZM / MP | `/data/DeadOps/t6/{sp,zm,mp}` |
+| Black Ops 3 (T7) | all modes | `/data/DeadOps/t7` |
+| Ghosts (IW6) | SP / MP | `/data/DeadOps/iw6/{sp,mp}` |
+| Advanced Warfare (S1) | SP / MP | `/data/DeadOps/s1/{sp,mp}` |
+| MWR (H1) | SP / MP | `/data/DeadOps/h1/{sp,mp}` |
+| MW2 Campaign Remastered (H2) | SP | `/data/DeadOps/h2` |
+| WWII (S2) | SP / MP | `/data/DeadOps/s2/{sp,mp}` |
+| MW 2019 (IW8) | SP | `/data/DeadOps/iw8` |
+| BO4 (T8) | all modes | `/data/DeadOps/t8` |
+| Cold War (T9) | ZM / MP | `/data/DeadOps/t9/{zm,mp}` |
+| Infinite Warfare (IW7) | ZM / MP | `/data/DeadOps/iw7` |
+| MWII (IW9) | MP | `/data/DeadOps/iw9/mp`, files named by the asset hash `6F294F32B60C71F4` |
+| MWIII (JUP) | MP | `/data/DeadOps/jup/mp`, files named by `732DFDE13310CF8B` |
+| BO6 (T10) | MP | `/data/DeadOps/t10/mp`, files named by `31FCFD26E002B5AD` |
+
+T5/T6 accept source `.gsc` (compiled in-module) or pre-compiled assets. The
+other games require pre-compiled blobs in the serialized ScriptFile format:
+`[int size][name NUL][clen][ulen][blen][buffer][bytecode]`. The hashed games use
+the hash string as both menu key and filename.
+
+Detection is automatic: title ID first, then each game's mode marker at its
+known code address. An unsupported process gets no hooks at all.
 
 ## T9 / Black Ops Cold War notes (CUSA15010)
 - T9 uses the same **ScriptParseTree XAsset pool** approach as T8 (`source/games/t9/t9_xasset.cpp`): runtime pool resolution (config `pool_offset` or a sigscan for `g_assetPools` -> pool index 68) + FNV-1a 63-bit name-hash matching + GoldHEN `proc_rw` buffer swap.
@@ -135,12 +171,6 @@ file.data=/data/DeadOps/t7/menu_options.gscc
 Use the on-screen ImGui menu (see the "On-screen ImGui menu" section above): navigate with UP/DOWN, **R3** to inject, **CROSS** to toggle, **SQUARE** to unload. See `config/inject.conf.example` in the repo.
 
 Only **pre-compiled** T7 GSC files are supported.
-
-## Credits
-
-- **ItsJoKerZz** — DeadOps
-- **xensik** — gsc-tool
-- **flatz** — ELF downgrade script
 
 ## License
 

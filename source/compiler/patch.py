@@ -39,6 +39,22 @@ EDITS = [
     ("t6/assembler.cpp",
      'if (!stringlist_.contains(data))',
      'if (!contains(stringlist_, data))'),
+
+    # The fixup header count is the number of EMITTED chunks (refs are split at
+    # 250), not the number of unique strings. Using stringtables_.size() makes
+    # readers undercount and is the bug the published tool was patched for.
+    ("t6/assembler.cpp",
+     "        header_.stringtablefixup_count = static_cast<std::uint16_t>(stringtables_.size());",
+     """        {
+            std::uint32_t emitted = 0;
+            for (const auto& entry : stringtables_)
+            {
+                emitted += entry.refs.empty() ? 1u : static_cast<std::uint32_t>((entry.refs.size() + 249) / 250);
+            }
+            if (emitted > 0xFFFF)
+                throw std::runtime_error("stringtable fixup chunk count exceeds 16 bits");
+            header_.stringtablefixup_count = static_cast<std::uint16_t>(emitted);
+        }"""),
     ("t6/misc/nodetree.cpp",
      'return value.starts_with("_hash_") ? value : ("\\"" + value + "\\"");',
      'return starts_with(value, "_hash_") ? value : ("\\"" + value + "\\"");'),

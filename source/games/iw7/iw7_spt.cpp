@@ -14,6 +14,11 @@
 
 namespace iw7 {
 
+// Joinable so shutdown can stop it before game memory goes away.
+static ScePthread g_discoverThread{};
+static bool g_discoverRunning = false;
+static std::atomic<bool> g_discoverCancel{false};
+
 static constexpr uint32_t kMaxScriptSize = 16u * 1024u * 1024u;
 
 static uintptr_t g_base = 0;
@@ -777,6 +782,7 @@ static void* discoverThread(void* arg) {
       s.assetType = g_assetType; s.slide = g_slide;
       delay = g_discoverDelay; }
     if (delay) sceKernelUsleep((uint64_t)delay * 1000);
+    if (g_discoverCancel.load(std::memory_order_acquire)) return nullptr;
     discoverImpl(s);
     return nullptr;
 }
@@ -788,14 +794,20 @@ bool init(uintptr_t base, size_t size) {
     // The loader detour is installed on first injection (injectByHash).
     g_ready = true;
     if (g_runDiscover) {
-        ScePthread th;
-        scePthreadCreate(&th, nullptr, discoverThread, nullptr, "IW7 Discover");
-        scePthreadDetach(th);
+        g_discoverCancel.store(false, std::memory_order_release);
+        if (scePthreadCreate(&g_discoverThread, nullptr, discoverThread, nullptr,
+                             "IW7 Discover") == 0)
+            g_discoverRunning = true;
     }
     return true;
 }
 
 void shutdown() {
+    g_discoverCancel.store(true, std::memory_order_release);
+    if (g_discoverRunning) {
+        scePthreadJoin(g_discoverThread, nullptr);
+        g_discoverRunning = false;
+    }
     { std::lock_guard<std::mutex> lock(g_substMutex);
       applyUnlockAllItems(false); }
     for (auto& a : g_applied) if (a.active) restoreByHash(a.hash);

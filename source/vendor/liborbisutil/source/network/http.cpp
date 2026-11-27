@@ -134,11 +134,13 @@ namespace liborbisutil
 			{
 				std::string data;
 				char buffer[4096];
-				size_t bytes_read;
 
-				while ((bytes_read = sceHttpReadData(request_id, buffer, sizeof(buffer))) > 0)
+				for (;;)
 				{
-					data.append(buffer, bytes_read);
+					int64_t got = sceHttpReadData(request_id, buffer, sizeof(buffer));
+					if (got <= 0)
+						break;
+					data.append(buffer, static_cast<size_t>(got));
 				}
 
 				return data;
@@ -321,19 +323,19 @@ namespace liborbisutil
 				}
 
 				char buffer[4096];
-				size_t bytes_read;
 				size_t total_bytes_read = 0;
 				while (content_length > 0)
 				{
-					bytes_read = sceHttpReadData(request_id, buffer, sizeof(buffer));
-					if (bytes_read < 0)
+					int64_t got = sceHttpReadData(request_id, buffer, sizeof(buffer));
+					if (got < 0)
 					{
-						LOG_ERROR("Failed to read data: 0x%08X\n", bytes_read);
+						LOG_ERROR("Failed to read data: 0x%08X\n", static_cast<unsigned int>(got));
 						sceHttpDeleteRequest(request_id);
 						return response();
 					}
-					if (bytes_read == 0)
+					if (got == 0)
 						break;
+					size_t bytes_read = static_cast<size_t>(got);
 
 					total_bytes_read += bytes_read;
 					out.write(buffer, bytes_read);

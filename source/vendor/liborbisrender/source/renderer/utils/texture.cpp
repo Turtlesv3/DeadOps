@@ -555,6 +555,11 @@ bool texture::create_from_data(const void* data, int width, int height, sce::Gnm
 	if(data)
 		memcpy(texture_buffer, data, size);
 
+	// The Gnm texture must point at the buffer we just filled. decode_png()
+	// does this; create_from_data() previously left the base address at the
+	// value set by init(), which faults on first draw.
+	setBaseAddress(texture_buffer);
+
 	if (tiled) 
 	{
 		sce::GpuAddress::TilingParameters tp;
