@@ -141,14 +141,14 @@ bool t8::init(uint64_t base) {
         parseConfigFile(path);
     }
 
-    if (!g_base) { dbgPrint("[T8] init FAILED: no base"); return false; }
+    if (!g_base) { DO_ERR("inject", "T8 init FAILED: no base"); return false; }
 
     g_poolAddr = g_base + g_poolOffset;
     XAssetPool pool;
     memset(&pool, 0, sizeof(pool));
     if (!readBytes(&pool, g_poolAddr, sizeof(pool)) || !pool.pool ||
         pool.itemCount <= 0 || pool.itemCount > 100000) {
-        dbgPrint("[T8] pool invalid @0x%llX (pool=%p count=%d) - check t8_offsets.ini pool_offset",
+        DO_ERR("inject", "T8 pool invalid @0x%llX (pool=%p count=%d) - check t8_offsets.ini pool_offset",
                  (unsigned long long)g_poolAddr, pool.pool, pool.itemCount);
         return false;
     }

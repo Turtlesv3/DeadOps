@@ -252,7 +252,7 @@ static bool detourWriteVerified(void* Address, const uint8_t* Bytes, size_t Size
 {
     if (sceKernelMprotect(Address, Size, VM_PROT_ALL) < 0)
     {
-        dbgPrint("[Detour] mprotect failed for 0x%llX (%zu bytes), skipping write",
+        DO_ERR("detour", "mprotect failed for 0x%llX (%zu bytes), skipping write",
             (unsigned long long)(uintptr_t)Address, Size);
         return false;
     }
@@ -263,10 +263,10 @@ static bool detourWriteVerified(void* Address, const uint8_t* Bytes, size_t Size
     {
         const uint8_t* a = (const uint8_t*)Address;
 
-        dbgPrint("[Detour] write to 0x%llX did not stick", (unsigned long long)(uintptr_t)Address);
-        dbgPrint("[Detour] wanted %02X %02X %02X %02X %02X %02X",
+        DO_ERR("detour", "write to 0x%llX did not stick", (unsigned long long)(uintptr_t)Address);
+        DO_ERR("detour", "wanted %02X %02X %02X %02X %02X %02X",
             Bytes[0], Bytes[1], Bytes[2], Bytes[3], Bytes[4], Bytes[5]);
-        dbgPrint("[Detour] got    %02X %02X %02X %02X %02X %02X",
+        DO_ERR("detour", "got    %02X %02X %02X %02X %02X %02X",
             a[0], a[1], a[2], a[3], a[4], a[5]);
         return false;
     }
@@ -281,7 +281,7 @@ void* detourAttach(detour* This, uint64_t functionPtr, void* hookPtr, void** Out
 
     if (!This || !functionPtr || !hookPtr)
     {
-        dbgPrint("[Detour] attach with null argument (0x%llX -> 0x%llX)",
+        DO_ERR("detour", "attach with null argument (0x%llX -> 0x%llX)",
             (unsigned long long)functionPtr, (unsigned long long)(uintptr_t)hookPtr);
         return 0;
     }
@@ -335,7 +335,7 @@ void* detourAttach(detour* This, uint64_t functionPtr, void* hookPtr, void** Out
 
         if (res < 0 || mapPtr == 0)
         {
-            dbgPrint("[Detour] could not map stub for 0x%llX (0x%X)",
+            DO_ERR("detour", "could not map stub for 0x%llX (0x%X)",
                 (unsigned long long)functionPtr, res);
             return 0;
         }
@@ -350,7 +350,7 @@ void* detourAttach(detour* This, uint64_t functionPtr, void* hookPtr, void** Out
 
     if (!Absolute && !DirectRel32 && !BridgeReachable)
     {
-        dbgPrint("[Detour] no rel32 path from 0x%llX to hook or bridge",
+        DO_ERR("detour", "no rel32 path from 0x%llX to hook or bridge",
             (unsigned long long)functionPtr);
         sceKernelMunmap(mapPtr, DETOUR_MAP_SIZE);
         return 0;

@@ -491,7 +491,7 @@ static int loadConfigScripts() {
 bool t9::init(uint64_t base) {
     g_base = base;
     g_ready = false;
-    if (!base) { dbgPrint("[T9] init FAILED: no base"); return false; }
+    if (!base) { DO_ERR("inject", "T9 init FAILED: no base"); return false; }
 
     loadConfigScripts();
 
@@ -505,7 +505,7 @@ bool t9::init(uint64_t base) {
             dbgPrint("[T9] staged %s len=%zu", g_scripts[0].name, len);
         } else {
             if (data) free(data);
-            dbgPrint("[T9] stage failed for %s", g_scripts[0].dataPath);
+            DO_ERR("inject", "T9 stage failed for %s", g_scripts[0].dataPath);
         }
     }
 

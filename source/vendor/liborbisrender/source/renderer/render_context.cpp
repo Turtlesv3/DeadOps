@@ -6,13 +6,26 @@
 // Declared weak with a default no-op so the library stays standalone-buildable.
 extern "C" {
     __attribute__((weak)) void deadops_rc_log(const char* msg);
-    __attribute__((weak)) void deadops_rc_log(const char* msg) {}
+    __attribute__((weak)) void deadops_rc_log(const char* msg) { (void)msg; }
+    __attribute__((weak)) void deadops_rc_error(const char* msg);
+    __attribute__((weak)) void deadops_rc_error(const char* msg) { (void)msg; }
 }
 // Forward every stage to the host so T9 renderer bring-up can be diagnosed.
 inline void rc_log_filtered(const char* m) {
     if (m) deadops_rc_log(m);
 }
+inline void rc_error_filtered(const char* m) {
+    if (m) deadops_rc_error(m);
+}
 #define RC_LOG(m) rc_log_filtered(m)
+// Every LOG_ERROR in this translation unit also reaches the host's log.txt.
+#undef LOG_ERROR
+#define LOG_ERROR(fmt, ...) do { \
+    char rc_err_buf[512]; \
+    snprintf(rc_err_buf, sizeof(rc_err_buf), fmt, ##__VA_ARGS__); \
+    rc_error_filtered(rc_err_buf); \
+    printf("[ERROR] %s", rc_err_buf); \
+} while (0)
 
 const constexpr liborbisutil::memory::pattern<13> sceVideoOutGet_sig{
 	"E8 {????????} 48 85 C0 74 ?? 49 89 C6"
@@ -333,11 +346,15 @@ bool render_context::begin_frame(int flip_index)
 {
 	if (!is_initialized())
 	{
+		RC_LOG("FAIL: begin_frame (context not initialized)");
 		return false;
 	}
 
 	if (flags & StateDestroying)
+	{
+		RC_LOG("FAIL: begin_frame (context destroying)");
 		return false;
+	}
 
 
 	dcb_frame_ready = false;

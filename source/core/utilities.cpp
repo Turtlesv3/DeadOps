@@ -282,73 +282,67 @@ size_t zlibStore(uint8_t* out, const uint8_t* data, size_t len)
     return (size_t)(o - out);
 }
 
+static bool s_debugLogEnabled = false;
+
+// Legacy helpers now feed the tiered logger. To avoid inventing a fake
+// file/line for each caller, they go straight into writev() with the old
+// bracketed prefix resolved to a subsystem tag and a level.
 void logPrint(const char* prefix, const char* fmt, ...)
 {
-    char body[1024];
+    if (!fmt) return;
+
+    deadops::log::Level lvl = deadops::log::Level::Info;
+    char tag[24] = "core";
+    if (prefix && prefix[0] == '[')
+    {
+        const char* end = strchr(prefix + 1, ']');
+        if (end && (size_t)(end - prefix - 1) < sizeof(tag) - 1)
+        {
+            size_t n = (size_t)(end - prefix - 1);
+            memcpy(tag, prefix + 1, n);
+            tag[n] = '\0';
+        }
+        if (strstr(prefix, "WARN"))
+            lvl = deadops::log::Level::Warn;
+        else if (strstr(prefix, "ERROR") || strstr(prefix, "FAILED"))
+            lvl = deadops::log::Level::Error;
+    }
+
     va_list va;
     va_start(va, fmt);
-    vsnprintf(body, sizeof(body), fmt, va);
+    deadops::log::writev(lvl, tag, fmt, va);
     va_end(va);
-
-    char msg[1152];
-    int len = snprintf(msg, sizeof(msg), "[DeadOps] %s%s\n", prefix ? prefix : "", body);
-    if (len < 0)
-        return;
-    if (len >= (int)sizeof(msg))
-        len = (int)sizeof(msg) - 1;
-
-    int fd = sceKernelOpen("/data/DeadOps/log.txt", SCE_KERNEL_O_WRONLY | SCE_KERNEL_O_CREAT | SCE_KERNEL_O_APPEND, 0777);
-    if (fd < 0)
-        return;
-
-    int written = 0;
-    while (written < len)
-    {
-        int r = sceKernelWrite(fd, msg + written, len - written);
-        if (r <= 0)
-            break;
-        written += r;
-    }
-    sceKernelClose(fd);
 }
-
-static bool s_debugLogEnabled = false;
 
 bool isDebugLogEnabled() { return s_debugLogEnabled; }
 
 void refreshDebugLogFlag() {
     s_debugLogEnabled = config::boolean("general", "debug", false);
+    deadops::log::setVerbose(s_debugLogEnabled);
 }
 
 void dbgPrint(const char* fmt, ...)
 {
-    if (!s_debugLogEnabled) return; // Release: suppress verbose diagnostics
-    char body[1024];
     va_list va;
     va_start(va, fmt);
-    vsnprintf(body, sizeof(body), fmt, va);
+    deadops::log::writev(deadops::log::Level::Debug, "core", fmt, va);
     va_end(va);
-    logPrint("", "%s", body);
 }
 
 void errPrint(const char* fmt, ...)
 {
-    char body[1024];
     va_list va;
     va_start(va, fmt);
-    vsnprintf(body, sizeof(body), fmt, va);
+    deadops::log::writev(deadops::log::Level::Error, "core", fmt, va);
     va_end(va);
-    logPrint("[ERROR] ", "%s", body);
 }
 
 void infoPrint(const char* fmt, ...)
 {
-    char body[1024];
     va_list va;
     va_start(va, fmt);
-    vsnprintf(body, sizeof(body), fmt, va);
+    deadops::log::writev(deadops::log::Level::Info, "core", fmt, va);
     va_end(va);
-    logPrint("", "%s", body);
 }
 
 void trimWhitespace(char* s)
@@ -689,6 +683,8 @@ void detectAndNotifyGame()
 {
     dbgPrint("[detect] DeadOps auto-detect v3 (SPT-aware)");
 
+    char reportTitleId[32] = {0};
+
     // PRIMARY: ask GoldHEN directly for the running process title ID. This is
     // the single authoritative detection source — it works even when param.sfo
     // is unreadable (as with Infinite Warfare), and it cannot be confused with
@@ -697,6 +693,7 @@ void detectAndNotifyGame()
         struct proc_info pi;
         memset(&pi, 0, sizeof(pi));
         if (gh_proc_info(&pi) == 0 && pi.titleid[0]) {
+            snprintf(reportTitleId, sizeof(reportTitleId), "%s", pi.titleid);
             dbgPrint("[detect] proc_info TITLE_ID = %s", pi.titleid);
             if (const gameInfo* detected = detectGameByTitleId(pi.titleid)) {
                 g_game = detected;
@@ -714,6 +711,7 @@ void detectAndNotifyGame()
     if (!g_game) {
         char titleId[32] = {0};
         if (sfoReadTitleId(titleId, sizeof(titleId))) {
+            snprintf(reportTitleId, sizeof(reportTitleId), "%s", titleId);
             dbgPrint("[detect] TITLE_ID (param.sfo) = %s", titleId);
             if (const gameInfo* detected = detectGameByTitleId(titleId)) {
                 g_game = detected;
@@ -851,6 +849,10 @@ void detectAndNotifyGame()
         // every game-specific injector/hook.
         dbgPrint("[detect] no game matched - refusing to install any hooks");
     }
+
+    deadops::log::setContext(g_game ? g_game->label : "unsupported",
+        reportTitleId[0] ? reportTitleId : "unknown",
+        getBaseAddress(), getModuleSize(), "/data/DeadOps/DeadOps.sprx");
 
     if (!g_game)
     {

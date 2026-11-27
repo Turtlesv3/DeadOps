@@ -8,10 +8,32 @@ title needs an already-compiled `.gsc`/`.gscc`/serialized ScriptFile blob.
 
 ## Quick start
 
-1. Copy `DeadOps.sprx` to `/data/DeadOps/` on the console.
-2. Load it with your preferred SPRX loader.
-3. Put your script in the matching folder below.
-4. Start (or reload) the match.
+1. Copy `DeadOps.sprx` to **`/data/DeadOps/DeadOps.sprx`** on the console.
+   That is the canonical location. A copy in `/data/GoldHEN/plugins/` also works,
+   but keep the path in `plugins.ini` pointing at whichever copy you use.
+2. In GoldHEN, enable **Plugin Settings -> Enable Plugins Loader**.
+3. Edit **`/data/GoldHEN/plugins.ini`** and add DeadOps under `[default]` (every
+   title) or under your game's title-ID section:
+
+   ```ini
+   ; load DeadOps only in Black Ops II (example title ID)
+   [CUSA57548]
+   /data/DeadOps/DeadOps.sprx=true
+
+   ; or for every title
+   [default]
+   /data/DeadOps/DeadOps.sprx=true
+   ```
+
+   `=true` enables the entry and `=false` disables it without deleting the line.
+   Older GoldHEN builds also accept the bare path with no `=true`.
+4. Put your script in the matching folder below.
+5. Start (or reload) the match.
+
+Example title IDs already seen with DeadOps: `CUSA57548` (BO2), `CUSA02290`
+(BO3), `CUSA11100` (BO4), `CUSA15010` (Cold War), `CUSA04762` (IW7). Use the
+title ID of your own disc/digital build; `plugins.ini` sections are matched to
+it exactly.
 
 The menu, font, icons and sounds are compiled into the module. No separate
 asset upload is needed on a fresh console; the audio files are staged from the
@@ -77,6 +99,9 @@ boot. External edits are picked up without reloading the plugin. Use
   FOV lock, Cbuf RVA, T7 delay and Overlay enabled.
 - **CONFIG -> GUI STYLE**: header/subtitle/row/footer/description sizes,
   panel X/Y/width, padding, scroll speed and per-role font sizes.
+- Inline colour tokens work in any menu label: `{RRGGBB}` or `{RRGGBBAA}` in
+  a script name, toast or menu row switches that segment to that colour, e.g.
+  `Boss {FF0000}alive{FFFFFF}`.
 - **CONFIG -> COLORS**: 22 editable slots - header, header text, subtitle,
   subtitle text, counter, row, row text, selected text,
   break text, footer, footer text, description, description text,

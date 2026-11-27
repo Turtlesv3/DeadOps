@@ -3,6 +3,7 @@
 #include "menu.hpp"
 #include "ui/menu.hpp"
 #include "ui/aera_gui.hpp"
+#include "ui/imgm_menu.hpp"
 #include "utilities.hpp"
 #include "fov.hpp"
 #include "console.hpp"
@@ -23,12 +24,21 @@
 #include <mutex>
 #include <memory>
 
-#define OVL_LOG(fmt, ...) logPrint("[overlay] ", fmt, ##__VA_ARGS__)
+#define OVL_LOG(fmt, ...) DO_INFO("overlay", fmt, ##__VA_ARGS__)
+#define OVL_WARN(fmt, ...) DO_WARN("overlay", fmt, ##__VA_ARGS__)
+#define OVL_ERR(fmt, ...) DO_ERR("overlay", fmt, ##__VA_ARGS__)
 
-// liborbisrender calls this (weak symbol) to report create() stages. Only
-// verbose when debug.txt is enabled; silent during normal boot.
+// liborbisrender reports create()/frame stages through weak hooks. Stages are
+// DEBUG events (ring-buffered in release); anything prefixed FAIL is an ERROR
+// and is written to log.txt immediately.
 extern "C" void deadops_rc_log(const char* msg) {
-    if (msg && isDebugLogEnabled()) dbgPrint("[overlay] RC: %s", msg);
+    if (!msg) return;
+    if (!strncmp(msg, "FAIL:", 5)) DO_ERR("render", "%s", msg);
+    else DO_DBG("render", "%s", msg);
+}
+
+extern "C" void deadops_rc_error(const char* msg) {
+    if (msg) DO_ERR("render", "%s", msg);
 }
 
 namespace overlay {
@@ -55,8 +65,10 @@ static bool aeraNumberEdit(float& value, float min, float max) {
     static wchar_t buffer[64];
     swprintf(buffer, 64, L"%.2f", value);
     if (sceSysmoduleLoadModule(SCE_SYSMODULE_IME_DIALOG) < 0 &&
-        sceSysmoduleIsLoaded(SCE_SYSMODULE_IME_DIALOG) != SCE_SYSMODULE_LOADED)
+        sceSysmoduleIsLoaded(SCE_SYSMODULE_IME_DIALOG) != SCE_SYSMODULE_LOADED) {
+        DO_WARN("ime", "cannot load IME dialog module");
         return false;
+    }
 
     SceUserServiceUserId uid = SCE_USER_SERVICE_USER_ID_INVALID;
     sceUserServiceGetInitialUser(&uid);
@@ -71,7 +83,10 @@ static bool aeraNumberEdit(float& value, float min, float max) {
     param.title = L"Value";
     param.placeholder = L"Enter number";
 
-    if (sceImeDialogInit(&param, nullptr) != 0) return false;
+    if (sceImeDialogInit(&param, nullptr) != 0) {
+        DO_WARN("ime", "sceImeDialogInit failed");
+        return false;
+    }
     for (int i = 0; i < 3000 &&
          sceImeDialogGetStatus() == SCE_IME_DIALOG_STATUS_RUNNING; ++i)
         sceKernelUsleep(10000); // up to 30 s, off the render hot path
@@ -83,6 +98,7 @@ static bool aeraNumberEdit(float& value, float min, float max) {
         sceImeDialogTerm();
         return true;
     }
+    DO_WARN("ime", "dialog ended without OK (status=%d)", (int)result.endstatus);
     sceImeDialogTerm();
     return false;
 }
@@ -136,12 +152,18 @@ static void installEmbeddedSfx() {
         snprintf(path, sizeof(path), "/data/DeadOps/sfx/%s", a.name);
         int fd = sceKernelOpen(path, SCE_KERNEL_O_WRONLY | SCE_KERNEL_O_CREAT |
                                     SCE_KERNEL_O_TRUNC, 0777);
-        if (fd < 0) continue;
+        if (fd < 0) {
+            DO_WARN("audio", "cannot stage sfx %s (open rc=%d)", a.name, fd);
+            continue;
+        }
         const unsigned char* p = a.data;
         int left = a.size;
         while (left > 0) {
             int n = sceKernelWrite(fd, p, (size_t)left);
-            if (n <= 0) break;
+            if (n <= 0) {
+                DO_WARN("audio", "short write staging sfx %s (rc=%d)", a.name, n);
+                break;
+            }
             p += n; left -= n;
         }
         sceKernelClose(fd);
@@ -159,7 +181,7 @@ static void initAeraAssets() {
     g_aeraUpDown.reset(new texture(embedded::updown_pixels,
         embedded::updown_w, embedded::updown_h, sce::Gnm::kDataFormatR8G8B8A8Unorm));
     if (!*g_aeraArrow || !*g_aeraToggle || !*g_aeraUpDown) {
-        OVL_LOG("aera textures failed to load");
+        OVL_ERR("aera textures failed to load");
         g_aeraArrow.reset(); g_aeraToggle.reset(); g_aeraUpDown.reset();
     }
     deadops_ui::aera::g_textureLookup = aeraTexture;
@@ -168,11 +190,11 @@ static void initAeraAssets() {
     deadops_ui::g_numberEditHook = aeraNumberEdit;
 
     g_aeraAudioReady = g_aeraAudio.initialize(liborbisutil::audio::player::main_only);
-    if (!g_aeraAudioReady) { OVL_LOG("aera audio init FAILED"); return; }
+    if (!g_aeraAudioReady) { OVL_ERR("aera audio init FAILED"); return; }
     auto load = [&](const char* path) {
         auto tr = std::make_shared<liborbisutil::audio::track>();
         if (tr->load(path)) { tr->set_volume(0.25f); tr->set_loop(false); g_aeraAudio.add_track(tr); }
-        else tr.reset();
+        else { OVL_WARN("sfx load FAILED: %s", path); tr.reset(); }
         return tr;
     };
     g_sfxSelect = load("/data/DeadOps/sfx/select.wav");
@@ -902,6 +924,7 @@ bool saveConfig() {
 #undef SETOV
 
     bool ok = config::save();
+    if (!ok) OVL_ERR("config::save() failed for /data/DeadOps/deadops.ini");
     return ok;
 }
 
@@ -1171,7 +1194,7 @@ static void renderCallback(int flipIndex) {
 
     // State is consumed even while hidden: close requests post req=2 and
     // reset the menu stack. The single window also animates toasts.
-    deadops_ui::aera::draw();
+    deadops_ui::imgm::draw();
 
     render_context::end_frame();
 }
@@ -1209,7 +1232,7 @@ static void* init_thread(void*) {
     int mh = MH_Initialize();
     OVL_LOG("overlay: MH_Initialize returned %d", (int)mh);
     if (mh != MH_OK) {
-        OVL_LOG("MH_Initialize FAILED: %d", (int)mh);
+        OVL_ERR("MH_Initialize FAILED: %d", (int)mh);
         g_active = false;
         return nullptr;
     }
@@ -1255,8 +1278,8 @@ static void* init_thread(void*) {
                             snprintf(g_fontNames[g_fontCount],
                                      sizeof(g_fontNames[0]), "Metrophobic");
                             ++g_fontCount;
-                        } else free(copy);
-                    }
+                        } else { OVL_ERR("embedded font load FAILED: %s", "Metrophobic"); free(copy); }
+                    } else OVL_ERR("cannot copy embedded font: %s", "Metrophobic");
                 }
                 // Load any .ttf/.otf from the fonts folder at the same base size.
                 // The folder may not exist - that's fine, Default is always there.
@@ -1268,7 +1291,9 @@ static void* init_thread(void*) {
                         bool ttf  = n.size()>=4 && strcasecmp(n.c_str()+n.size()-4, ".ttf")==0;
                         bool otf  = n.size()>=4 && strcasecmp(n.c_str()+n.size()-4, ".otf")==0;
                         if (!ttf && !otf) continue;
-                        std::string full = std::string(dir) + n;
+                        // directory_iterator may already yield an absolute
+                        // path; never concatenate the directory twice.
+                        std::string full = (!n.empty() && n[0] == '/') ? n : std::string(dir) + n;
                         ImFont* f = io.Fonts->AddFontFromFileTTF(full.c_str(), 13.0f);
                         if (f) {
                             g_fonts[g_fontCount] = f;
@@ -1276,9 +1301,10 @@ static void* init_thread(void*) {
                             base = base ? base+1 : n.c_str();
                             snprintf(g_fontNames[g_fontCount], sizeof(g_fontNames[0]), "%s", base);
                             ++g_fontCount;
-                        }
+                        } else OVL_WARN("font load FAILED: %s", full.c_str());
                     }
                 }
+                deadops_ui::imgm::initialize();
                 if (g_cfg.fontFace < 0 || g_cfg.fontFace >= g_fontCount) g_cfg.fontFace = 0;
                 applyFontSelection();
                 deadops_ui::setCloseCallback(closeFromUiUnlocked);
@@ -1287,15 +1313,15 @@ static void* init_thread(void*) {
                 deadops_ui::setOpen(g_wantVisible.load());
             });
     } catch (const std::exception& e) {
-        OVL_LOG("create() THREW std::exception: %s", e.what());
+        OVL_ERR("create() THREW std::exception: %s", e.what());
         ok = false;
     } catch (...) {
-        OVL_LOG("create() THREW unknown exception");
+        OVL_ERR("create() THREW unknown exception");
         ok = false;
     }
 
     if (!ok) {
-        OVL_LOG("create() returned FALSE - overlay NOT active (sigscan/hook failed?)");
+        OVL_ERR("create() returned FALSE - overlay NOT active (sigscan/hook failed?)");
         // Leave g_active false so the pad TRIANGLE falls back to log refresh.
         return nullptr;
     }
@@ -1325,9 +1351,10 @@ void init(const OverlayConfig& cfg) {
     // the configurable open bind can bring the menu up during gameplay.
     g_wantVisible = g_cfg.enabled;
     g_initCancel.store(false, std::memory_order_release);
-    if (scePthreadCreate(&g_initThread, nullptr, init_thread, nullptr,
-                         "DeadOps Overlay") < 0) {
-        OVL_LOG("init thread FAILED");
+    int rc = scePthreadCreate(&g_initThread, nullptr, init_thread, nullptr,
+                              "DeadOps Overlay");
+    if (rc < 0) {
+        OVL_ERR("init thread FAILED (rc=%d)", rc);
         return;
     }
     g_initThreadStarted = true;

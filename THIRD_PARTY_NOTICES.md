@@ -59,6 +59,12 @@ replacement for those headers.
 - Built from the components above. Each library is distributed under the
   license of its source component.
 
+## ImGuiMMenu inline colour tokens
+
+- **Source:** `C:\Users\HP\Desktop\ImGuiMMenu-main`, ported into
+  `source/core/ui/menu.hpp` (`parseRich` / `plainRich`).
+- **License:** Unlicense (public domain), as stated in that project's LICENSE.
+
 ## GoldHEN syscall interface
 
 - **Files:** `source/platform/**`

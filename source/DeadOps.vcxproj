@@ -19,6 +19,7 @@
     </ClCompile>
     <ClCompile Include="core\overlay.cpp" />
     <ClCompile Include="core\utilities.cpp" />
+    <ClCompile Include="core\log.cpp" />
     <ClCompile Include="core\ini.cpp" />
     <ClCompile Include="core\config.cpp" />
     <!-- Detour engine (game-agnostic) -->
@@ -61,6 +62,8 @@
     <ClInclude Include="core\overlay.hpp" />
     <ClInclude Include="core\offsets.hpp" />
     <ClInclude Include="core\utilities.hpp" />
+    <ClInclude Include="core\log.hpp" />
+    <ClInclude Include="core\build_info.hpp" />
     <ClInclude Include="core\ini.h" />
     <ClInclude Include="core\config.hpp" />
     <ClInclude Include="core\embedded_assets.hpp" />
@@ -184,6 +187,12 @@
       <Addressing>NonAslr</Addressing>
       <InfoStripping>StripSymsAndDebug</InfoStripping>
     </Link>
+    <PreBuildEvent>
+      <Command>:: Stamp version / git commit into the build. Never fails the build.
+$(PythonExe) "$(ProjectDir)tools\gen_build_info.py" "$(ProjectDir)core\build_info.hpp" $(Configuration)
+if errorlevel 1 echo [DeadOps] build info unavailable - using committed defaults
+echo build stamp ready</Command>
+    </PreBuildEvent>
     <PostBuildEvent>
       <Command>:: Sign the built PRX as a fake-signed SPRX for modern firmware (no 4.500 downgrade; GNM requires 12.x)
 $(PythonExe) "$(ProjectDir)tools\make_fself.py" "$(TargetDir)$(TargetName).prx" "$(TargetDir)$(TargetName).sprx" --fw-version 0x12000000
@@ -210,6 +219,12 @@ if errorlevel 1 exit /b 1</Command>
       <Addressing>NonAslr</Addressing>
       <InfoStripping>StripSymsAndDebug</InfoStripping>
     </Link>
+    <PreBuildEvent>
+      <Command>:: Stamp version / git commit into the build. Never fails the build.
+$(PythonExe) "$(ProjectDir)tools\gen_build_info.py" "$(ProjectDir)core\build_info.hpp" $(Configuration)
+if errorlevel 1 echo [DeadOps] build info unavailable - using committed defaults
+echo build stamp ready</Command>
+    </PreBuildEvent>
     <PostBuildEvent>
       <Command>:: Sign the built PRX as a fake-signed SPRX for modern firmware (no 4.500 downgrade; GNM requires 12.x)
 $(PythonExe) "$(ProjectDir)tools\make_fself.py" "$(TargetDir)$(TargetName).prx" "$(TargetDir)$(TargetName).sprx" --fw-version 0x12000000

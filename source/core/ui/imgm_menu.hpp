@@ -1,0 +1,264 @@
+#pragma once
+
+// Bridge between DeadOps' input/config/palette state and the ImGuiMMenu
+// popup renderer. ImMMenu owns only the rendering; all actions and navigation
+// still come from deadops_ui::consumeInput().
+
+#include "menu.hpp"
+#include "imgm/Include.hpp"
+#include "aera_gui.hpp"
+
+#include <source/renderer/imgui/imgui_internal.h>
+
+#include "../overlay.hpp"
+#include "../definitions.hpp"
+#include "../menu.hpp"
+#include "../log.hpp"
+
+#include <algorithm>
+#include <string>
+
+namespace deadops_ui {
+namespace imgm {
+
+static C_ImMMenu g_menu;
+
+inline void initialize() {
+    // Reuse DeadOps' embedded faces instead of baking more into the 4 MB atlas.
+    g_menu.Input.m_EnableNative = false; // gamepad comes from consumeInput()
+    // Square is ImGui's NavGamepadMenu. Holding it opens ImGui's built-in
+    // windowing overlay (focus/move/resize hints) - not a DeadOps menu.
+    if (ImGuiContext* ctx = ImGui::GetCurrentContext())
+        ctx->ConfigNavWindowingWithGamepad = false;
+}
+
+inline void drawToastsSafe() {
+    // menu.hpp's toast helpers draw into the current window's draw list.
+    // The render callback has no ImGui window open, so provide one.
+    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |
+        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus |
+        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoScrollbar |
+        ImGuiWindowFlags_NoScrollWithMouse;
+    ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("deadops_toasts", nullptr, flags);
+    deadops_ui::drawToasts();
+    ImGui::End();
+}
+
+inline void applyLayout() {
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    const auto& s = g_guiStyle;
+    const float width = std::clamp(s.width, 0.10f, 0.90f);
+
+    const float bodyPx = 13.f * s.fontBody * 3.60f * g_fontScale;
+    const float titlePx = 13.f * s.fontTitle * 3.60f * g_fontScale;
+    // The DeadOps fontAt() bridge returned null on console even though the
+    // atlas has three faces. Use the live ImGui default face directly.
+    ImFont* fallback = ImGui::GetIO().FontDefault;
+    g_menu.Font.Icons = fallback;
+    g_menu.Font.Primary = fallback;
+    g_menu.Font.Header = fallback;
+    if (!g_menu.Font.AllLoaded()) return;
+    g_menu.Font.IconsSize = bodyPx;
+    g_menu.Font.PrimarySize = bodyPx;
+    g_menu.Font.HeaderSize = titlePx;
+    g_activeFont = g_menu.Font.Primary;
+
+    g_menu.TitleHeight = disp.y * s.subtitleSize;
+    g_menu.RowHeight = disp.y * s.optionSize;
+    g_menu.FooterHeight = disp.y * s.footerSize;
+    g_menu.DescriptionHeight = disp.y * s.descriptionHeight;
+
+    const float panelPx = disp.x * width;
+    const float headerH = disp.y * s.headerSize;
+    const float totalH = headerH + g_menu.TitleHeight + g_menu.RowHeight *
+        (float)std::clamp<int>((int)currentMenu().visibleRows(), 1, 13) +
+        g_menu.FooterHeight + g_menu.DescriptionHeight + 6.f;
+    g_menu.m_Pos.x = std::clamp(s.posX - width * 0.5f, 0.f, std::max(0.f, 1.f - width));
+    g_menu.m_Pos.y = std::clamp(s.posY, 0.f, std::max(0.f, 1.f - totalH / disp.y));
+    g_menu.m_FrameWidth = panelPx;
+    g_menu.Header.m_Height = headerH;
+    g_menu.Item.m_NumToShow = std::clamp<int>((int)currentMenu().visibleRows(), 1, 13);
+}
+
+inline void applyPalette() {
+    using deadops_ui::ColorRole;
+    const auto pc = [](ColorRole r) { return deadops_ui::paletteColor(r); };
+    const auto bg = [&](ColorRole r) {
+        deadops_ui::color c = pc(r);
+        c.a = (deadops_ui::u8)((float)c.a * deadops_ui::g_uiOpacity);
+        return c;
+    };
+    auto& c = g_menu.Color;
+    c.Header = bg(ColorRole::Header).pack();
+    c.Header_Text = pc(ColorRole::HeaderText).pack();
+    c.Title = bg(ColorRole::Subtitle).pack();
+    c.Title_Text = pc(ColorRole::SubtitleText).pack();
+    c.Footer = bg(ColorRole::FooterBg).pack();
+    c.Footer_Text = pc(ColorRole::FooterText).pack();
+    c.Item = bg(ColorRole::RowBg).pack();
+    c.ItemSelected = bg(ColorRole::Scroller).pack();
+    c.ItemSelected_Text = pc(ColorRole::RowTextSelected).pack();
+    c.Break_Text = pc(ColorRole::BreakText).pack();
+    c.Counter = pc(ColorRole::Counter).pack();
+    c.Separator = pc(ColorRole::Chevron).pack();
+    c.Primary = bg(ColorRole::SliderFill).pack();
+    c.Description = bg(ColorRole::DescriptionBg).pack();
+    c.Description_Text = pc(ColorRole::DescriptionText).pack();
+    c.Primary_Text = pc(ColorRole::RowText).pack();
+    c.ToggleOn = pc(ColorRole::ToggleOn).pack();
+    c.ToggleOff = pc(ColorRole::ToggleOff).pack();
+}
+
+inline void addRows() {
+    currentMenu().once(); // lazily-built submenus must exist before we read options
+    auto& items = g_menu.Item;
+    const auto& options = currentMenu().options();
+    for (const auto& opt : options) {
+        if (!opt) continue;
+        const std::string name = opt->name();
+        bool added = true;
+        switch (opt->type()) {
+            case eOptionTypes::Break:
+                items.AddSeparator(name.c_str());
+                break;
+            case eOptionTypes::Submenu:
+                items.AddSection(name.c_str());
+                break;
+            case eOptionTypes::Toggle: {
+                bool* value = opt->toggleValuePtr();
+                if (value) items.AddCheckbox(name.c_str(), value);
+                else items.AddText(name.c_str());
+                break;
+            }
+            default: {
+                const std::string value = opt->valueText();
+                if (value.empty()) items.AddText(name.c_str());
+                else items.AddNewItem(new C_ImMMenuItemValue(name.c_str(), value.c_str()));
+                break;
+            }
+        }
+        (void)added;
+        items.SetDescription(opt->description());
+    }
+    items.m_Selected = std::clamp<int>((int)currentMenu().selectableIndex() - 1, 0,
+                                       std::max(0, items.GetSelectableCount() - 1));
+    items.m_Index = std::clamp<int>((int)currentMenu().scrollPosition(), 0,
+                                    std::max(0, items.GetCount() - 1));
+
+    static int lastSelected = -1;
+    static std::string lastMenu;
+    if (lastSelected != items.m_Selected || lastMenu != currentMenu().name()) {
+        g_menu.ItemNameScroll.Reset(g_menu.m_CurrentTime, IMMENU_ITEM_NAME_SCROLL_WAIT_TIME);
+        lastSelected = items.m_Selected;
+        lastMenu = currentMenu().name();
+    }
+}
+
+inline void publishMenuBounds(float topPx) {
+    g_menuVisible = g_open && stackValid();
+    if (!g_menuVisible) {
+        g_menuLeftPx = g_menuRightPx = g_menuTopPx = g_menuBottomPx = 0.f;
+        return;
+    }
+    g_menuLeftPx = g_menu.m_DrawPos.x;
+    g_menuRightPx = g_menu.m_DrawPos.x + g_menu.m_FrameWidth;
+    g_menuTopPx = topPx;
+    g_menuBottomPx = g_menu.m_DrawPos.y;
+}
+
+inline const char* runtimeLabel() {
+    if (!g_game) return "DEADOPS";
+    switch (g_game->id) {
+        case T5_CP: return "Black Ops";
+        case T5_MP: return "Black Ops MP";
+        case T6_SP: return "BO2 Campaign";
+        case T6_ZM: return "BO2 Zombies";
+        case T6_MP: return "BO2 Multiplayer";
+        case T7: return "Black Ops III";
+        case T8: return "Black Ops 4";
+        case T9: return "Cold War";
+        case IW7_ZM: return "Infinite Warfare";
+        case IW6_SP: case IW6_MP: return "Ghosts";
+        case S1_SP: case S1_MP: return "Advanced Warfare";
+        case H1_SP: case H1_MP: return "MWR";
+        case H2: return "MW2 Remastered";
+        case S2_SP: case S2_MP: return "WWII";
+        case IW8: return "Modern Warfare";
+        case IW9_MP: return "MWII";
+        case JUP_MP: return "MWIII";
+        case T10_MP: return "BO6";
+        default: return g_game->label;
+    }
+}
+
+inline void draw() {
+    deadops_ui::tickUIState();
+    // Re-scan the script folders while the menu is open so new/edited .gsc
+    // files show up without a plugin reload.
+    if (g_open) {
+        static uint64_t s_nextRefreshUs = 0;
+        const uint64_t now = sceKernelGetProcessTime();
+        if (now >= s_nextRefreshUs) {
+            menu::refresh();
+            s_nextRefreshUs = now + 1000000ULL;
+        }
+    }
+    if (!stackValid()) {
+        g_menuVisible = false;
+        drawToastsSafe();
+        return;
+    }
+    // applyLayout() resolves the fonts; checking before it would always see
+    // null on the first frame and permanently skip the renderer.
+    applyLayout();
+    if (!g_menu.Font.AllLoaded()) {
+        static bool s_fontLogged = false;
+        if (!s_fontLogged) {
+            s_fontLogged = true;
+            ImGuiIO& io = ImGui::GetIO();
+            DO_WARN("imgm", "fonts not ready: icons=%p primary=%p header=%p ioDefault=%p atlas=%d open=%d",
+                    (void*)g_menu.Font.Icons, (void*)g_menu.Font.Primary, (void*)g_menu.Font.Header,
+                    (void*)io.FontDefault, (int)io.Fonts->Fonts.Size, (int)g_open);
+        }
+        g_menuVisible = false;
+        return; // never fall back to the legacy Aera design
+    }
+
+    applyPalette();
+
+    auto& menu = currentMenu();
+    g_menu.SetHeaderText(BRAND);
+    g_menu.SetTitleText(menu.name());
+    g_menu.SetFooterText(runtimeLabel());
+
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    const ImVec2 lo(g_menu.m_Pos.x * disp.x, g_menu.m_Pos.y * disp.y);
+    const ImVec2 hi(lo.x + g_menu.m_FrameWidth, disp.y);
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    fg->PushClipRect(lo, hi, true);
+
+    g_menu.Begin();
+    addRows();
+    {
+        static bool s_openLogged = false;
+        if (g_open && !s_openLogged) {
+            s_openLogged = true;
+            DO_INFO("imgm", "draw open=%d stack=%d rows=%d selectable=%d selected=%d pos=%.3f,%.3f width=%.3f fonts=%p/%p/%p",
+                    (int)g_open, (int)stackValid(), g_menu.Item.GetCount(),
+                    g_menu.Item.GetSelectableCount(), g_menu.Item.m_Selected,
+                    g_menu.m_Pos.x, g_menu.m_Pos.y, g_menu.m_FrameWidth,
+                    (void*)g_menu.Font.Icons, (void*)g_menu.Font.Primary, (void*)g_menu.Font.Header);
+        }
+    }
+    g_menu.End();
+
+    fg->PopClipRect();
+    publishMenuBounds(lo.y);
+    drawToastsSafe();
+}
+
+} // namespace imgm
+} // namespace deadops_ui

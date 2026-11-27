@@ -5,6 +5,7 @@
 #include "../overlay.hpp"
 #include "../../games/t6/console.hpp"
 #include "../utilities.hpp"
+#include "../log.hpp"
 #include "../definitions.hpp"
 
 #include <array>
@@ -69,8 +70,12 @@ void buildConfig(submenu& menu) {
     menu.add<aera::aeraSubmenuOption>("COLORS", &g_colors);
     menu.add<aera::aeraBreakOption>("FILE");
     menu.add<aera::aeraOption>("SAVE CONFIG", "Write deadops.ini.", [] {
-        overlay::saveConfig();
-        toast("Config saved", toastGood(), 2.0f);
+        bool ok = overlay::saveConfig();
+        toast(ok ? "Config saved" : "Config save failed", ok ? toastGood() : toastBad(), 2.0f);
+    });
+    menu.add<aera::aeraOption>("WRITE BUG REPORT", "Write /data/DeadOps/bugreport.txt.", [] {
+        bool ok = deadops::log::writeBugReport();
+        toast(ok ? "Bug report written" : "Bug report failed", ok ? toastGood() : toastBad(), 2.0f);
     });
     menu.add<aera::aeraOption>("RESET TO DEFAULTS", "Restore defaults.", [] {
         overlay::configResetUnlocked();

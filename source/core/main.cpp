@@ -117,8 +117,26 @@ static bool loadInjectConf(const char* folder) {
 
     size_t size = 0;
     char* text = readWholeFile(confPath, &size, 64 * 1024);
-    if (!text)
+    if (!text) {
+        // inject.conf is optional for most games. The refresh loop retries it
+        // every frame, so report a missing file once at DEBUG and stay quiet.
+        bool missing = false;
+        {
+            FILE* probe = fopen(confPath, "rb");
+            if (!probe) missing = true;
+            else fclose(probe);
+        }
+        if (missing) {
+            static bool s_missingLogged = false;
+            if (!s_missingLogged) {
+                DO_DBG("config", "no optional config at %s", confPath);
+                s_missingLogged = true;
+            }
+        } else {
+            DO_WARN("config", "cannot read %s", confPath);
+        }
         return false;
+    }
 
     IniParser ini(text); // takes ownership of text
     char currentTarget[512] = {0};
@@ -328,7 +346,7 @@ static rawFile* t5LoadScript(const char* name) {
     size_t textLen = 0;
     char* text = readWholeFile(path, &textLen, MAX_SCRIPT_SIZE - 1);
     if (!text) {
-        dbgPrint("[T5] load FAILED %s: could not read %s", name, path);
+        DO_ERR("script", "T5 load FAILED %s: could not read %s", name, path);
         return nullptr;
     }
 
@@ -411,7 +429,7 @@ static scriptParseTree* t6LoadScript(const char* name, scriptParseTree* original
     size_t len = 0;
     char* buffer = readWholeFile(path, &len, MAX_SCRIPT_SIZE);
     if (!buffer) {
-        dbgPrint("[T6] load FAILED %s: could not read %s", name, path);
+        DO_ERR("script", "T6 load FAILED %s: could not read %s", name, path);
         return nullptr;
     }
 
@@ -420,7 +438,7 @@ static scriptParseTree* t6LoadScript(const char* name, scriptParseTree* original
         const void* obj = GSC_CompileT6(name, buffer, len, &objLen);
 
         if (!obj || objLen < 0x40) {
-            dbgPrint("[T6] compile FAILED %s: %s", name, GSC_CompileError());
+            DO_ERR("script", "T6 compile FAILED %s: %s", name, GSC_CompileError());
             GSC_CompileFree(const_cast<void*>(obj));
             free(buffer);
             return nullptr;
@@ -428,7 +446,7 @@ static scriptParseTree* t6LoadScript(const char* name, scriptParseTree* original
 
         char* compiled = (char*)malloc(objLen);
         if (!compiled) {
-            dbgPrint("[T6] compile FAILED %s: out of memory for %zu bytes", name, objLen);
+            DO_ERR("script", "T6 compile FAILED %s: out of memory for %zu bytes", name, objLen);
             GSC_CompileFree(const_cast<void*>(obj));
             free(buffer);
             return nullptr;
@@ -488,7 +506,7 @@ static void dumpGscAsset(const char* name, scriptParseTree* tree) {
     char path[256];
     snprintf(path, sizeof(path), "/data/DeadOps/dump/%s.gscc", safe);
     int fd = sceKernelOpen(path, SCE_KERNEL_O_WRONLY | SCE_KERNEL_O_CREAT | SCE_KERNEL_O_TRUNC, 0777);
-    if (fd < 0) { dbgPrint("[dump] open failed: %s", path); return; }
+    if (fd < 0) { DO_ERR("dump", "open failed: %s", path); return; }
     int written = 0;
     while (written < tree->len) {
         int r = sceKernelWrite(fd, tree->buffer + written, tree->len - written);
@@ -590,7 +608,7 @@ void dumpAllGscMemory() {
 
     g_dumpCancel.store(false, std::memory_order_release);
     if (scePthreadCreate(&g_dumpThread, nullptr, dumpAllGscThread, nullptr, "GSC Dump") < 0) {
-        dbgPrint("[dump] thread create FAILED");
+        DO_ERR("dump", "thread create FAILED");
         g_dumpRunning.store(false, std::memory_order_release);
         return;
     }
@@ -851,8 +869,8 @@ static void ensureDataLayout() {
 }
 
 void* start_thread(void*) {
-    remove("/data/DeadOps/log.txt");
     ensureDataLayout();
+    deadops::log::init(); // truncate log.txt and write the one-line build stamp
     config::init();        // one authoritative file; creates deadops.ini on first boot
     refreshDebugLogFlag(); // debug flag now lives in [general] debug
 
@@ -867,14 +885,20 @@ void* start_thread(void*) {
 
     detectAndNotifyGame();
 
-    scePthreadMutexInit(&g_scriptLock, nullptr, "Scripts");
-
-    if (!g_game)
+    if (scePthreadMutexInit(&g_scriptLock, nullptr, "Scripts") < 0) {
+        DO_ERR("core", "cannot initialise script cache mutex");
         return nullptr;
+    }
+
+    if (!g_game) {
+        DO_ERR("core", "no supported game detected - injectors skipped");
+        return nullptr;
+    }
 
     // Enables liborbisutil::http::download, used by the vendored texture
     // loader; without this it logs "Http is not initialized".
-    liborbisutil::http::initialize();
+    if (!liborbisutil::http::initialize())
+        DO_WARN("core", "http subsystem init failed - remote textures unavailable");
 
     // dump_gsc=1 in [general] enables asset dumping from startup, before the
     // game has requested its scripts.
@@ -891,22 +915,31 @@ void* start_thread(void*) {
     // by the detected game id; an unknown game gets no injector at all.
     if (isT7()) {
         // T7 / BO3: direct ScriptParseTree slot swap (no detour).
-        if (getBaseAddress() && getModuleSize())
-            t7_spt::init(getBaseAddress(), (size_t)getModuleSize());
+        if (getBaseAddress() && getModuleSize()) {
+            if (!t7_spt::init(getBaseAddress(), (size_t)getModuleSize()))
+                DO_ERR("inject", "T7 SPT init failed");
+        } else DO_ERR("inject", "T7 init skipped - no executable region");
     } else if (isT8()) {
         // T8 / BO4: ScriptParseTree XAsset pool via GoldHEN proc_rw.
-        if (getBaseAddress()) t8::init(getBaseAddress());
+        if (getBaseAddress()) {
+            if (!t8::init(getBaseAddress()))
+                DO_ERR("inject", "T8 XAsset pool init failed");
+        } else DO_ERR("inject", "T8 init skipped - no executable region");
     } else if (isT9()) {
         // T9 / Cold War: ScriptParseTree XAsset pool (config offset or sigscan).
         if (getBaseAddress()) {
-            t9::init(getBaseAddress());
+            if (!t9::init(getBaseAddress()))
+                DO_ERR("inject", "T9 XAsset pool init failed");
             t9_statprobe::init(getBaseAddress());
-        }
+        } else DO_ERR("inject", "T9 init skipped - no executable region");
     } else if (isIw7()) {
         // IW7: research scaffold - config-driven buffer swap. See
         // docs/IW7_INJECTION_RESEARCH.md. Run iw7::discover() once to
         // recover the per-map name hashes before injection can work.
-        if (getBaseAddress()) iw7::init(getBaseAddress(), (size_t)getModuleSize());
+        if (getBaseAddress()) {
+            if (!iw7::init(getBaseAddress(), (size_t)getModuleSize()))
+                DO_ERR("inject", "IW7 init failed");
+        } else DO_ERR("inject", "IW7 init skipped - no executable region");
     } else if (isT5() || isT6() || isGenericLegacy() || isHashedLegacy()) {
         // DB_FindXAssetHeader detour. T5 uses rawfiles, T6 uses parse trees,
         // generic legacy games use the serialized ScriptFile loader.
@@ -918,7 +951,8 @@ void* start_thread(void*) {
     // Resolve the cg_fov dvar for the on-screen FOV slider (T6 only).
     if (isT6() && getBaseAddress()) {
         bool fovOk = fov::init(getBaseAddress());
-        dbgPrint("[fov] cg_fov dvar %s", fovOk ? "located" : "pending (retries at runtime)");
+        if (fovOk) DO_DBG("fov", "cg_fov dvar located");
+        else DO_WARN("fov", "cg_fov dvar pending (retries at runtime)");
 
     }
 
@@ -927,7 +961,8 @@ void* start_thread(void*) {
     // Console/Cbuf is T6-ONLY: the RVA (default 0x368880) is a T6 ZM offset and
     // must never be applied to T5/T7/T8 or it resolves a bogus address.
     if (isT6() && getBaseAddress()) {
-        console::init(getBaseAddress(), ovlCfg.cbufRva);
+        if (!console::init(getBaseAddress(), ovlCfg.cbufRva))
+            DO_WARN("console", "command executor init failed");
     }
 
     menu::init(); // init() already calls refresh()
@@ -1034,7 +1069,11 @@ extern "C" {
         (void)argc; (void)args;
         ScePthread thread;
 
-        scePthreadCreate(&thread, nullptr, start_thread, nullptr, "DeadOps Init");
+        int rc = scePthreadCreate(&thread, nullptr, start_thread, nullptr, "DeadOps Init");
+        if (rc < 0) {
+            DO_ERR("core", "cannot create init thread (rc=%d)", rc);
+            return 1;
+        }
         scePthreadJoin(thread, nullptr);
 
         return 0;
@@ -1043,7 +1082,11 @@ extern "C" {
     int module_stop(size_t argc, const void* args) {
         (void)argc; (void)args;
         ScePthread thread;
-        scePthreadCreate(&thread, nullptr, stop_thread, nullptr, "DeadOps Fini");
+        int rc = scePthreadCreate(&thread, nullptr, stop_thread, nullptr, "DeadOps Fini");
+        if (rc < 0) {
+            DO_ERR("core", "cannot create shutdown thread (rc=%d)", rc);
+            return 1;
+        }
         scePthreadJoin(thread, nullptr);
 
         return 0;

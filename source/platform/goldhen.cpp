@@ -1,4 +1,7 @@
 #include "goldhen.h"
+#include "log.hpp"
+#include <kernel.h>
+#include <atomic>
 #include <string.h>
 
 // GoldHEN commands are exposed via Orbis syscall 500. Replicate the exact
@@ -20,8 +23,22 @@ __asm__(
     "  retq\n"
 );
 
+// Failed process_rw calls are expected during bounded memory scans, so throttle
+// the diagnostic to four lines a second instead of flooding log.txt.
+static void ghLogFailure(uint64_t cmd, int rc) {
+    static std::atomic<uint64_t> s_lastWarnUs{0};
+    uint64_t now = sceKernelGetProcessTime();
+    uint64_t prev = s_lastWarnUs.load(std::memory_order_relaxed);
+    if (now - prev < 250000ULL) return;
+    s_lastWarnUs.store(now, std::memory_order_relaxed);
+    DO_WARN("goldhen", "syscall 500 cmd=%llu failed rc=%d",
+        (unsigned long long)cmd, rc);
+}
+
 static int gh_cmd(uint64_t cmd, void* data) {
-    return (int)gh_syscall_cmd(500, cmd, data);
+    int rc = (int)gh_syscall_cmd(500, cmd, data);
+    if (rc < 0) ghLogFailure(cmd, rc);
+    return rc;
 }
 
 int gh_proc_info(struct proc_info* info) {

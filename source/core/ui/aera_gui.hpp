@@ -164,24 +164,47 @@ inline void text(Font font, const std::string& value, ImVec2 pos, float size,
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     if (!dl || value.empty()) return;
     if (!font) font = ImGui::GetIO().FontDefault;
+    const bool rich = value.find('{') != std::string::npos;
+    const std::string plain = rich ? deadops_ui::plainRich(value) : value;
     switch (justify) {
         case eJustify::Left:
             pos.x = pos.x - wrap / padding;
             break;
         case eJustify::Right: {
-            const ImVec2 ts = get_text_size(font, size, value, wrap);
+            const ImVec2 ts = get_text_size(font, size, plain, wrap);
             pos.x = (pos.x + wrap / padding) - ts.x;
             break;
         }
         case eJustify::Center: {
-            const ImVec2 ts = get_text_size(font, size, value, wrap);
+            const ImVec2 ts = get_text_size(font, size, plain, wrap);
             pos.x -= ts.x * 0.5f;
             break;
         }
     }
-    const ImVec2 p = convert_coord_types(pos);
-    dl->AddText(font, kFontBase * size * kFontNorm * deadops_ui::g_fontScale, p,
-                c.pack(), value.c_str(), nullptr, wrap * display().x);
+    const float px = kFontBase * size * kFontNorm * deadops_ui::g_fontScale;
+    ImVec2 p = convert_coord_types(pos);
+    if (!rich) {
+        dl->AddText(font, px, p, c.pack(), value.c_str(), nullptr, wrap * display().x);
+        return;
+    }
+    for (const auto& seg : deadops_ui::parseRich(value)) {
+        if (seg.text.empty()) continue;
+        std::string line;
+        for (char ch : seg.text) {
+            if (ch == '\n') {
+                dl->AddText(font, px, p, seg.hasColor ? seg.col.pack() : c.pack(),
+                            line.c_str(), nullptr, wrap * display().x);
+                p.x = convert_coord_types(pos).x;
+                p.y += px / display().y;
+                line.clear();
+            } else line.push_back(ch);
+        }
+        if (!line.empty()) {
+            dl->AddText(font, px, p, seg.hasColor ? seg.col.pack() : c.pack(),
+                        line.c_str(), nullptr, wrap * display().x);
+            p.x += font->CalcTextSizeA(px, FLT_MAX, 0.0f, line.c_str()).x / display().x;
+        }
+    }
 }
 
 namespace helpers {
@@ -537,6 +560,8 @@ class aeraToggleOption : public baseOption {
 public:
     aeraToggleOption(const std::string& name, bool& value, std::function<void()> action = {})
         : baseOption(name, {}, std::move(action)), m_value(value) {}
+    std::string valueText() const override { return m_value ? "ON" : "OFF"; }
+    bool* toggleValuePtr() override { return &m_value; }
     void draw(bool selected) override {
         drawToggleRow(selected, m_name, m_value);
     }
@@ -552,6 +577,9 @@ private:
 template <typename T>
 class aeraNumberOption : public baseOption {
 public:
+    std::string valueText() const override {
+        return math::remove_zeros(math::to_fixed((double)m_value, 2));
+    }
     aeraNumberOption(const std::string& name, const std::string& description,
                      T& value, T min, T max, T step = T(1), bool enableEdit = false,
                      bool onChange = false, std::function<void()> action = {})
@@ -610,6 +638,11 @@ private:
 template <typename T>
 class aeraVectorOption : public baseOption {
 public:
+    std::string valueText() const override {
+        if (m_value.empty()) return "(empty)";
+        const std::size_t p = (std::size_t)std::clamp<int64_t>(m_pos, 0, (int64_t)m_value.size() - 1);
+        return m_value[p];
+    }
     aeraVectorOption(const std::string& name, const std::string& description,
                      std::vector<T> value, int64_t& pos, bool onChange = false,
                      std::function<void()> action = {})
@@ -659,6 +692,11 @@ private:
 // base-style options share one coordinate space (NDC).
 class aeraConfigOption : public baseOption {
 public:
+    std::string valueText() const override {
+        char v[96] = {};
+        overlay::configOptionValue(m_index, v, sizeof(v));
+        return v;
+    }
     aeraConfigOption(const std::string& label, int index)
         : baseOption(label, "SELECT / LEFT / RIGHT to change."), m_index(index) {}
     void draw(bool selected) override {
@@ -729,6 +767,11 @@ class aeraColorSlotOption : public baseOption {
 public:
     aeraColorSlotOption()
         : baseOption("COLOR SLOT", "LEFT / RIGHT to select a colour slot.") {}
+    std::string valueText() const override {
+        const int n = deadops_ui::kColorCount;
+        const int slot = std::clamp<int>((int)deadops_ui::g_colorSlot, 0, n - 1);
+        return deadops_ui::kColorLabels[slot];
+    }
     void draw(bool selected) override {
         const float before = g_base;
         drawOptionRow(selected, m_name);
@@ -769,6 +812,11 @@ public:
     aeraColorChannelOption(const std::string& name, std::function<int()> role, int channel)
         : baseOption(name, "LEFT / RIGHT to adjust (8-step)."),
           m_role(std::move(role)), m_channel(channel) {}
+    std::string valueText() const override {
+        char v[24];
+        snprintf(v, sizeof(v), "%d", channelValue());
+        return v;
+    }
     void draw(bool selected) override {
         const float before = g_base;
         drawOptionRow(selected, m_name);

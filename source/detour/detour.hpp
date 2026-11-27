@@ -1,5 +1,7 @@
 #pragma once
 
+#include "log.hpp"
+
 #define DETOUR_MAX_PATCH 32
 
 typedef struct _GHSDK_Detour
@@ -28,12 +30,12 @@ void detourDetach(detour* This);
                                                                             \
             if (name##_s == 0)                                              \
             {                                                               \
-                dbgPrint("[Detour] FAILED %s at 0x%llX",                    \
+                DO_ERR("detour", "FAILED %s at 0x%llX",                    \
                     #name, (unsigned long long)(offset));                   \
             }                                                               \
             else                                                            \
             {                                                               \
-                dbgPrint("[Detour] hooked %s at 0x%llX -> 0x%llX "          \
+                DO_INFO("detour", "hooked %s at 0x%llX -> 0x%llX "          \
                     "(stub 0x%llX, %zu bytes patched)",                     \
                     #name,                                                  \
                     (unsigned long long)(offset),                           \
@@ -44,7 +46,7 @@ void detourDetach(detour* This);
         }                                                                   \
         else                                                                \
         {                                                                   \
-            dbgPrint("[Detour] skipped %s - invalid offset 0x%llX",         \
+            DO_WARN("detour", "skipped %s - invalid offset 0x%llX",         \
                 #name, (unsigned long long)(offset));                       \
         }                                                                   \
     } while (0)

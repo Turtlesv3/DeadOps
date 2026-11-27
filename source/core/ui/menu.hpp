@@ -85,6 +85,59 @@ struct lerping_float {
     float get_current() const { return current; }
 };
 
+struct RichSegment {
+    std::string text;
+    color col{255,255,255};
+    bool hasColor = false;
+};
+
+// Inline colours in labels: "Score {FF0000}red{FFFFFF} back".
+// Malformed tokens are emitted literally so ordinary text is untouched.
+inline std::vector<RichSegment> parseRich(const std::string& value) {
+    std::vector<RichSegment> out;
+    std::string pending;
+    color current{255,255,255};
+    bool colored = false;
+    std::size_t pos = 0;
+    while (pos < value.size()) {
+        const std::size_t open = value.find('{', pos);
+        if (open == std::string::npos) { pending += value.substr(pos); break; }
+        pending += value.substr(pos, open - pos);
+        const std::size_t close = value.find('}', open + 1);
+        const std::size_t len = close == std::string::npos ? 0 : close - open - 1;
+        bool valid = (len == 6 || len == 8);
+        unsigned int v = 0;
+        if (valid) {
+            for (std::size_t i = open + 1; i < close; ++i) {
+                const char ch = value[i];
+                if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) {
+                    valid = false; break;
+                }
+            }
+            if (valid) v = (unsigned int)strtoul(value.substr(open + 1, len).c_str(), nullptr, 16);
+        }
+        if (!valid) {
+            pending += value.substr(open, close == std::string::npos ? 1 : close - open + 1);
+            pos = close == std::string::npos ? open + 1 : close + 1;
+            continue;
+        }
+        if (!pending.empty()) { out.push_back({pending, current, colored}); pending.clear(); }
+        if (len == 6) current = color((u8)(v >> 16), (u8)(v >> 8), (u8)v);
+        else current = color((u8)(v >> 24), (u8)(v >> 16), (u8)(v >> 8), (u8)v);
+        colored = true;
+        pos = close + 1;
+    }
+    if (!pending.empty()) out.push_back({pending, current, colored});
+    if (out.empty()) out.push_back({"", current, colored});
+    return out;
+}
+
+inline std::string plainRich(const std::string& value) {
+    std::string out;
+    for (const auto& s : parseRich(value)) out += s.text;
+    return out;
+}
+
 inline float ease_smooth(float t) { t = std::clamp(t, 0.0f, 1.0f); return t*t*(3.0f-2.0f*t); }
 inline bool are_floats_equal(float a, float b) { return std::fabs(a - b) < 0.0001f; }
 
@@ -218,14 +271,26 @@ inline void text(ImFont* font, float size, const std::string& value, ImVec2 pos,
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (!dl || value.empty()) return;
     size *= g_fontScale;
-    const float w = textWidth(font, size, value.c_str());
+    const bool rich = value.find('{') != std::string::npos;
+    const std::string plain = rich ? plainRich(value) : value;
+    const float w = textWidth(font, size, plain.c_str());
     if (justify == eJustify::Center) pos.x -= w * 0.5f;
     else if (justify == eJustify::Right) pos.x -= w;
+    const auto drawSegments = [&](const ImVec2& start) {
+        ImVec2 at = start;
+        for (const auto& seg : parseRich(value)) {
+            if (seg.text.empty()) continue;
+            dl->AddText(font, size, at, seg.hasColor ? seg.col.pack() : c.pack(), seg.text.c_str(), nullptr);
+            at.x += font->CalcTextSizeA(size, FLT_MAX, 0.0f, seg.text.c_str()).x;
+        }
+    };
     if (wrap > 0.0f) {
-        dl->AddText(font, size, pos, c.pack(), value.c_str(), nullptr, wrap);
+        if (rich) drawSegments(pos);
+        else dl->AddText(font, size, pos, c.pack(), value.c_str(), nullptr, wrap);
     } else {
         dl->PushClipRect(ImVec2(0.0f, 0.0f), ImGui::GetIO().DisplaySize, true);
-        dl->AddText(font, size, pos, c.pack(), value.c_str(), nullptr);
+        if (rich) drawSegments(pos);
+        else dl->AddText(font, size, pos, c.pack(), value.c_str(), nullptr);
         dl->PopClipRect();
     }
 }
@@ -238,6 +303,8 @@ public:
     virtual ~abstractOption() = default;
     virtual void draw(bool selected) { (void)selected; }
     virtual void action(eActionType type) { (void)type; }
+    virtual std::string valueText() const { return {}; }
+    virtual bool* toggleValuePtr() { return nullptr; }
     virtual eOptionTypes type() const { return eOptionTypes::Base; }
     const std::string& name() const { return m_name; }
     const std::string& description() const { return m_description; }
@@ -355,6 +422,8 @@ public:
     const std::string& name() const { return m_name; }
     void setName(const std::string& name) { m_name = name; }
     std::size_t current() const { return m_current; }
+    std::size_t scrollPosition() const { return m_scrollPosition; }
+    const std::vector<std::shared_ptr<abstractOption>>& options() const { return m_options; }
     void setCurrent(std::size_t index) {
         if (m_options.empty()) { m_current = 0; return; }
         m_current = std::clamp(index, static_cast<std::size_t>(0), m_options.size() - 1);

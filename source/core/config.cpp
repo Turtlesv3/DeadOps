@@ -110,7 +110,10 @@ namespace config
     static bool saveUnlocked() {
         int fd = sceKernelOpen(kConfigPath,
             SCE_KERNEL_O_WRONLY | SCE_KERNEL_O_CREAT | SCE_KERNEL_O_TRUNC, 0777);
-        if (fd < 0) return false;
+        if (fd < 0) {
+            DO_ERR("config", "cannot open %s for write (rc=%d)", kConfigPath, fd);
+            return false;
+        }
 
         std::string current;
         auto writeLine = [&](const char* s) -> bool {
@@ -118,7 +121,11 @@ namespace config
             int off = 0;
             while (off < len) {
                 int n = sceKernelWrite(fd, s + off, len - off);
-                if (n <= 0) return false;
+                if (n <= 0) {
+                    DO_ERR("config", "write to %s failed at offset %d (rc=%d)",
+                        kConfigPath, off, n);
+                    return false;
+                }
                 off += n;
             }
             return true;
@@ -160,7 +167,7 @@ namespace config
             // Only create the file when it genuinely does not exist. A read
             // failure on an existing file must never O_TRUNC it to empty.
             if (absent) saveUnlocked();
-            else logPrint("[config] ", "read failed for %s - keeping defaults", kConfigPath);
+            else DO_ERR("config", "read failed for %s - keeping defaults", kConfigPath);
         } else {
             parseBuffer(text);
             free(text);
@@ -180,7 +187,10 @@ namespace config
 
         size_t len = 0;
         char* text = readWholeFile(kConfigPath, &len, 512 * 1024);
-        if (!text) return; // keep the live settings and retry on the next call
+        if (!text) {
+            DO_WARN("config", "reload read failed for %s - keeping live settings", kConfigPath);
+            return; // keep the live settings and retry on the next call
+        }
 
         std::lock_guard<std::mutex> lock(g_configLock);
         g_entries.clear();

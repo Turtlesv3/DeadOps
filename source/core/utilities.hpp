@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "definitions.hpp"
+#include "log.hpp"
 
 #define rebaseAddress(base) ((uintptr_t)(base) + getBaseAddress())
 
@@ -24,9 +25,9 @@ void dbgPrint(const char* fmt, ...);
 void errPrint(const char* fmt, ...);
 // Always-written general feedback (visible in release, no prefix).
 void infoPrint(const char* fmt, ...);
-// Release logging: verbose dbgPrint() output is suppressed unless debug logging
-// is enabled via /data/DeadOps/debug.txt (non-empty / "1"). Errors and user
-// feedback (menuLog) are always written.
+// Release logging: dbgPrint() output goes to the bounded recent-events ring and
+// is written immediately only when debug logging is enabled in deadops.ini.
+// Errors, warnings and user feedback (menuLog) are always written to log.txt.
 bool isDebugLogEnabled();
 void refreshDebugLogFlag();
 // Generic logger: writes "[DeadOps] <prefix><msg>\n" to /data/DeadOps/log.txt.

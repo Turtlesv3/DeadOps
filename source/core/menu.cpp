@@ -720,7 +720,16 @@ void init() {
     if (scePadReadState_s)
         menuLog("scePadReadState hooked (orig=%p)", (void*)scePadReadState_s);
     else
-        menuLog("scePadReadState hook FAILED");
+        DO_ERR("input", "scePadReadState hook FAILED");
+
+    // Snapshot the configured script paths for bug reports. The menu list is
+    // rebuilt periodically; the report only needs a representative inventory.
+    deadops::log::clearScripts();
+    for (int i = 0; i < overlayCount(); ++i) {
+        OverlayItem item{};
+        overlayItem(i, item);
+        if (item.path) deadops::log::addScriptPath(item.path);
+    }
 
     g_initialized = true;
     menuLog("init OK");
