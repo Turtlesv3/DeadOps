@@ -180,13 +180,26 @@ namespace deadops
 				writeLogLocked(line, used);
 			}
 
+			// Human-readable elapsed time: H:MM:SS.mmm instead of a raw
+			// microsecond counter padded to six digits.
+			void formatElapsed(uint64_t us, char* out, size_t cap)
+			{
+				const uint64_t totalMs = us / 1000ULL;
+				const uint64_t hours = totalMs / 3600000ULL;
+				const uint64_t mins = (totalMs / 60000ULL) % 60ULL;
+				const uint64_t secs = (totalMs / 1000ULL) % 60ULL;
+				const uint64_t ms = totalMs % 1000ULL;
+				snprintf(out, cap, "%llu:%02llu:%02llu.%03llu",
+					(unsigned long long)hours, (unsigned long long)mins,
+					(unsigned long long)secs, (unsigned long long)ms);
+			}
+
 			void formatEntry(char* out, size_t cap, const RingEntry& e)
 			{
-				uint64_t sec = e.timeUs / 1000000ULL;
-				uint64_t us = e.timeUs % 1000000ULL;
-				snprintf(out, cap, "[+%06llu.%06llu][tid=%04X][%s][%s] %s\n",
-					(unsigned long long)sec, (unsigned long long)us,
-					e.threadId & 0xFFFFu, levelName(e.level), e.tag, e.text);
+				char elapsed[32];
+				formatElapsed(e.timeUs, elapsed, sizeof(elapsed));
+				snprintf(out, cap, "[+%s][tid=%04X][%s][%s] %s\n",
+					elapsed, e.threadId & 0xFFFFu, levelName(e.level), e.tag, e.text);
 			}
 
 			void recentToTextLocked(char* out, size_t cap)
@@ -301,10 +314,10 @@ namespace deadops
 
 			char line[kLineCap];
 			size_t used = 0;
-			append(line, sizeof(line), used, "[+%06llu.%06llu][tid=%04X][%s][%s] %s\n",
-				(unsigned long long)(now / 1000000ULL),
-				(unsigned long long)(now % 1000000ULL),
-				tid, levelName(lvl), safeTag, body);
+			char elapsed[32];
+			formatElapsed(now, elapsed, sizeof(elapsed));
+			append(line, sizeof(line), used, "[+%s][tid=%04X][%s][%s] %s\n",
+				elapsed, tid, levelName(lvl), safeTag, body);
 			if (used == 0) return;
 
 			std::lock_guard<std::mutex> lock(g_lock);
@@ -467,8 +480,8 @@ namespace deadops
 				{"overlay", "enabled"}, {"overlay", "font_size"},
 				{"overlay", "fov"}, {"overlay", "fov_lock"},
 				{"overlay", "width"}, {"overlay", "height"},
-				{"overlay", "opacity"}, {"overlay", "accent_hue"},
-				{"overlay", "rainbow"}, {"overlay", "open_bind"},
+				{"overlay", "opacity"},
+				{"overlay", "open_bind"},
 				{"overlay", "allow_analog"}, {"overlay", "modern_menu"},
 				{"overlay", "repeat_delay_ms"}, {"overlay", "repeat_rate_ms"},
 				{"overlay", "t7_delay_ms"}, {"overlay", "t9_delay_ms"},

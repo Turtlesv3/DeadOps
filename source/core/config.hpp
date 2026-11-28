@@ -3,7 +3,6 @@
 #include <stdint.h>
 
 // One authoritative config file: /data/DeadOps/deadops.ini.
-// Sections replace the old per-feature files. deadops.ini is the only source.
 namespace config
 {
     // Load the unified file, creating it on first boot. Safe to call more than once.

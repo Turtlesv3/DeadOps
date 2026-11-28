@@ -42,5 +42,4 @@ bool readConfigValue(const char* path, const char* key, char* out, size_t cap);
 // Uses sceKernelLoadStartModule(path,0,0,0,0) + sceKernelDlsym (verified pattern
 // from the BO2 scene). Works for any game/title. Returns 0 on failure.
 uint64_t resolveLibraryExport(const char* sprxPath, const char* symbol);
-// Dump runtime state (base, detected mode, hook addresses, config) to
 void detectAndNotifyGame();

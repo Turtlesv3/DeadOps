@@ -192,7 +192,7 @@ bool render_context::create(uint32_t flags, std::function<void(int)> user_callba
 		video_out_info = *(SceVideoOutBuffers**)video_out; // re-read in case the pointer changed
 	}
 
-	target_count = buffer_count;
+	target_count = std::min(buffer_count, 3);
 	char _rcbuf[96];
 	snprintf(_rcbuf, sizeof(_rcbuf), "create: target_count=%d", target_count); RC_LOG(_rcbuf);
 
@@ -220,7 +220,7 @@ bool render_context::create(uint32_t flags, std::function<void(int)> user_callba
 	prev_frame_index = 0;
 	curr_frame_index = 0;
 	curr_frame_context = frame_contexts[0];
-	prev_frame_context = frame_contexts[1];
+	prev_frame_context = frame_contexts[target_count > 1 ? 1 : 0];
 
 	if (flags & FunctionImGui)
 	{
@@ -723,7 +723,7 @@ bool render_context::create_contexts()
 	}
 
 	prev_frame_context = frame_contexts[0];
-	curr_frame_context = frame_contexts[1];
+	curr_frame_context = frame_contexts[target_count > 1 ? 1 : 0];
 
 	return true;
 }

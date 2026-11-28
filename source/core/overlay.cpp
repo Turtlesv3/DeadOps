@@ -46,11 +46,7 @@ namespace overlay {
 static std::atomic<bool> g_active{false};
 static std::atomic<bool> g_wantVisible{true};
 
-// Defined near toggle(); forward-declared for init_thread registration.
 // ---- Aera compat backends: real textures + real UI sounds -----------------
-static std::unique_ptr<texture> g_aeraArrow;
-static std::unique_ptr<texture> g_aeraToggle;
-static std::unique_ptr<texture> g_aeraUpDown;
 static liborbisutil::audio::player g_aeraAudio;
 static std::atomic<bool> g_aeraAudioReady{false};
 static std::shared_ptr<liborbisutil::audio::track> g_sfxSelect;
@@ -117,25 +113,6 @@ static void aeraSound(const deadops_ui::aera::soundData& s) {
     chosen->play();
 }
 
-static ImTextureID aeraTexture(const deadops_ui::sprite& sp) {
-    texture* tex = nullptr;
-    const std::string& name = !sp.texture.empty() ? sp.texture : sp.id;
-    if (name == "toggle" || name == "common_medal") tex = g_aeraToggle.get();
-    else if (name == "updown" || name == "shop_arrows_upanddown") tex = g_aeraUpDown.get();
-    else tex = g_aeraArrow.get();
-    return tex ? (ImTextureID)(uintptr_t)tex : 0;
-}
-
-static ImVec2 aeraTextureSize(const deadops_ui::sprite& sp) {
-    texture* tex = nullptr;
-    const std::string& name = !sp.texture.empty() ? sp.texture : sp.id;
-    if (name == "toggle" || name == "common_medal") tex = g_aeraToggle.get();
-    else if (name == "updown" || name == "shop_arrows_upanddown") tex = g_aeraUpDown.get();
-    else tex = g_aeraArrow.get();
-    if (!tex) return ImVec2(0.0f, 0.0f);
-    return ImVec2((float)tex->getWidth(), (float)tex->getHeight());
-}
-
 static void installEmbeddedSfx() {
     sceKernelMkdir("/data/DeadOps/sfx", 0777); // EEXIST is fine
     struct Asset { const char* name; const unsigned char* data; int size; };
@@ -174,23 +151,11 @@ static void initAeraAssets() {
     deadops_ui::sprite arrow; arrow.id = "arrow";
     deadops_ui::sprite toggle; toggle.id = "toggle";
     deadops_ui::sprite updown; updown.id = "updown";
-    g_aeraArrow.reset(new texture(embedded::arrow_pixels,
-        embedded::arrow_w, embedded::arrow_h, sce::Gnm::kDataFormatR8G8B8A8Unorm));
-    g_aeraToggle.reset(new texture(embedded::toggle_pixels,
-        embedded::toggle_w, embedded::toggle_h, sce::Gnm::kDataFormatR8G8B8A8Unorm));
-    g_aeraUpDown.reset(new texture(embedded::updown_pixels,
-        embedded::updown_w, embedded::updown_h, sce::Gnm::kDataFormatR8G8B8A8Unorm));
-    if (!*g_aeraArrow || !*g_aeraToggle || !*g_aeraUpDown) {
-        OVL_ERR("aera textures failed to load");
-        g_aeraArrow.reset(); g_aeraToggle.reset(); g_aeraUpDown.reset();
-    }
-    deadops_ui::aera::g_textureLookup = aeraTexture;
-    deadops_ui::aera::g_textureSize = aeraTextureSize;
     deadops_ui::aera::g_soundSink = aeraSound;
     deadops_ui::g_numberEditHook = aeraNumberEdit;
 
     g_aeraAudioReady = g_aeraAudio.initialize(liborbisutil::audio::player::main_only);
-    if (!g_aeraAudioReady) { OVL_ERR("aera audio init FAILED"); return; }
+    if (!g_aeraAudioReady) { OVL_WARN("aera audio unavailable - menu sfx disabled"); return; }
     auto load = [&](const char* path) {
         auto tr = std::make_shared<liborbisutil::audio::track>();
         if (tr->load(path)) { tr->set_volume(0.25f); tr->set_loop(false); g_aeraAudio.add_track(tr); }
@@ -207,14 +172,11 @@ static void initAeraAssets() {
 }
 
 static void shutdownAeraAssets() {
-    deadops_ui::aera::g_textureLookup = nullptr;
-    deadops_ui::aera::g_textureSize = nullptr;
     deadops_ui::aera::g_soundSink = nullptr;
     deadops_ui::g_numberEditHook = nullptr;
     g_sfxSelect.reset(); g_sfxBack.reset(); g_sfxNav.reset(); g_sfxUpDown.reset();
     g_sfxOpen.reset(); g_sfxClose.reset();
     if (g_aeraAudioReady) { g_aeraAudio.shutdown(); g_aeraAudioReady = false; }
-    g_aeraArrow.reset(); g_aeraToggle.reset(); g_aeraUpDown.reset();
 }
 
 static void closeFromUiUnlocked();
@@ -233,9 +195,6 @@ static int g_lockFovTarget = 110;
 
 // ---- Modern theme palette ------------------------------------------------
 // Accent colors are derived from the configured hue at runtime.
-static ImVec4 C_ACCENT   { 0.13f, 0.85f, 0.55f, 1.0f };
-static ImVec4 C_ACCENT_D { 0.09f, 0.60f, 0.39f, 1.0f };
-static int    g_liveHue = 0;   // current accent hue (syncs rainbow + marker + swatch)
 static const ImVec4 C_DIM      { 0.55f, 0.60f, 0.65f, 1.0f };
 
 // ---- Open-bind name parsing ---------------------------------------------
@@ -294,50 +253,10 @@ static OpenBind parseOpenBind(const char* s) {
     return b;
 }
 
-// Convert HSV (h in degrees, s/v 0-1) to RGB, then derive accent colors.
-static ImVec4 hsv2rgb(float h, float s, float v) {
-    h = fmodf(h, 360.0f); if (h < 0) h += 360.0f;
-    float c = v * s;
-    float x = c * (1.0f - fmodf(h / 60.0f, 2.0f) - 1.0f + 2.0f * fabsf(fmodf(h / 60.0f, 2.0f) - 1.0f));
-    // Standard HSV->RGB piecewise.
-    int sector = (int)(h / 60.0f) % 6;
-    float r=0, g=0, b=0;
-    switch (sector) {
-        case 0: r=c; g=x; b=0; break;
-        case 1: r=x; g=c; b=0; break;
-        case 2: r=0; g=c; b=x; break;
-        case 3: r=0; g=x; b=c; break;
-        case 4: r=x; g=0; b=c; break;
-        default: r=c; g=0; b=x; break;
-    }
-    float m = v - c;
-    return ImVec4(r + m, g + m, b + m, 1.0f);
-}
-
 static void applyLiveTheme();
 static std::atomic<uint32_t> g_padBindButtons;
 static std::atomic<uint8_t> g_padBindTouches;
 static std::atomic<bool> g_padAllowAnalog{true};
-
-static void applyAccent(int hue) {
-    hue %= 360; if (hue < 0) hue += 360;
-    g_liveHue = hue;
-    C_ACCENT   = hsv2rgb((float)hue, 0.72f, 0.95f);
-    C_ACCENT_D = hsv2rgb((float)hue, 0.78f, 0.62f);
-    // Mirror into the GUI layer so accent/rainbow actually drive the menu.
-    auto toColor = [](const ImVec4& v) {
-        return deadops_ui::color((deadops_ui::u8)(v.x * 255.0f), (deadops_ui::u8)(v.y * 255.0f), (deadops_ui::u8)(v.z * 255.0f));
-    };
-    deadops_ui::g_uiAccent = toColor(C_ACCENT);
-    deadops_ui::g_uiAccentD = toColor(C_ACCENT_D);
-    deadops_ui::g_uiSlider = toColor(C_ACCENT);
-    if (!deadops_ui::g_colorEdited[(int)deadops_ui::ColorRole::Header])
-        deadops_ui::g_guiStyle.palette[(int)deadops_ui::ColorRole::Header] = packColor(toColor(C_ACCENT));
-    if (!deadops_ui::g_colorEdited[(int)deadops_ui::ColorRole::SliderFill])
-        deadops_ui::g_guiStyle.palette[(int)deadops_ui::ColorRole::SliderFill] = packColor(toColor(C_ACCENT));
-    applyLiveTheme();
-    publishPadConfig();
-}
 
 static void bindToStringImpl(const OpenBind& b, char* out, int cap); // defined below
 
@@ -494,9 +413,6 @@ static void sectionLabel(const char* text, ImVec4 accent) {
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + 6.0f));
 }
 
-// Tabs + input state. The visible set and their order/labels come from the
-// [tabs] section of deadops.ini; Info is no longer part of the menu.
-
 
 static bool g_sizeDirty = false;
 
@@ -518,12 +434,10 @@ static void applyFontSelection() {
     deadops_ui::g_fontScale = g_cfg.fontSize / 13.0f;
 }
 static bool g_fovFromConfig = false; // apply saved FOV once at init
-static uint32_t g_captureMask = 0;   // accumulated button bits
-static int g_captureTouches = 0;     // accumulated touch count
 
 enum {
     CFG_FONT = 0, CFG_FONTFACE, CFG_POSX, CFG_POSY, CFG_WIDTH, CFG_HEIGHT,
-    CFG_OPACITY, CFG_HUE, CFG_RAINBOW, CFG_REPEAT_DELAY, CFG_REPEAT_RATE,
+    CFG_OPACITY, CFG_REPEAT_DELAY, CFG_REPEAT_RATE,
     CFG_FOV, CFG_FOVLOCK, CFG_ANALOG, CFG_MODERNMENU, CFG_CBUFRVA, CFG_T7DELAY,
     CFG_OPENBIND, CFG_ENABLED, CFG_RESET,
     CFG_GUI_HEADER, CFG_GUI_OPTION, CFG_GUI_PADDING, CFG_GUI_SCROLL,
@@ -536,7 +450,7 @@ int configResetIndex() { return CFG_RESET; }
 void configOptionName(int i, char* out, int cap) {
     static const char* names[CFG_COUNT] = {
         "Font size", "Font face", "Window X", "Window Y", "Width", "Height",
-        "Opacity", "Accent hue", "Rainbow", "Repeat delay", "Repeat rate",
+        "Opacity", "Repeat delay", "Repeat rate",
         "Field of view", "FOV lock", "Analog sticks", "Modern menu", "Cbuf RVA", "T7 delay (ms)", "Open bind", "Overlay enabled", "Reset to defaults",
         "GUI header", "GUI row height", "GUI padding", "GUI scroll",
         "GUI body font", "GUI width"
@@ -553,8 +467,6 @@ void configOptionValue(int i, char* out, int cap) {
         case CFG_WIDTH:   snprintf(out, cap, "%.0f", g_cfg.width); break;
         case CFG_HEIGHT:  snprintf(out, cap, "%.0f", g_cfg.height); break;
         case CFG_OPACITY: snprintf(out, cap, "%.2f", g_cfg.opacity); break;
-        case CFG_HUE:     snprintf(out, cap, "%d", g_liveHue); break;
-        case CFG_RAINBOW: snprintf(out, cap, "%s", g_cfg.rainbow ? "ON" : "OFF"); break;
         case CFG_REPEAT_DELAY: snprintf(out, cap, "%d", g_cfg.repeatDelayMs); break;
         case CFG_REPEAT_RATE:  snprintf(out, cap, "%d", g_cfg.repeatRateMs); break;
         case CFG_FOV: {
@@ -589,9 +501,6 @@ void configOptionValue(int i, char* out, int cap) {
 
 static void applyLiveTheme() {
     const int a = (int)(255.0f * std::clamp(g_cfg.opacity, 0.2f, 1.0f));
-    deadops_ui::g_uiPanel = deadops_ui::color(0, 0, 0, (deadops_ui::u8)a);
-    deadops_ui::g_uiPanelDark = deadops_ui::color(
-        0, 0, 0, (deadops_ui::u8)std::min(255, a + 40));
     deadops_ui::g_uiOpacity = std::clamp(g_cfg.opacity, 0.2f, 1.0f);
 }
 static void loadGuiStyle();
@@ -608,7 +517,6 @@ bool configOptionSliderUnlocked(int i, ConfigSlider* out) {
         case CFG_WIDTH:        s = { g_cfg.width,      420.0f, 1600.0f,  20.0f, 0 }; break;
         case CFG_HEIGHT:       s = { g_cfg.height,     380.0f, 1200.0f,  20.0f, 0 }; break;
         case CFG_OPACITY:      s = { g_cfg.opacity,      0.2f,   1.0f,   0.05f, 2 }; break;
-        case CFG_HUE:          s = { (float)g_liveHue, 0.0f, 359.0f, 3.0f, 0 }; break;
         case CFG_REPEAT_DELAY: s = { (float)g_cfg.repeatDelayMs, 50.0f, 1000.0f, 50.0f, 0 }; break;
         case CFG_REPEAT_RATE:  s = { (float)g_cfg.repeatRateMs,  20.0f,  400.0f, 10.0f, 0 }; break;
         case CFG_FOV: {
@@ -675,16 +583,6 @@ void configOptionAdjustUnlocked(int i, int d) {
             g_cfg.opacity += d * 0.05f;
             if (g_cfg.opacity < 0.2f) g_cfg.opacity = 0.2f;
             if (g_cfg.opacity > 1.0f) g_cfg.opacity = 1.0f;
-            break;
-        case CFG_HUE:
-            g_cfg.rainbow = false; // manual hue selection disables rainbow
-            g_cfg.accentHue += d * 3; // fine-grained: 3 degrees per step
-            while (g_cfg.accentHue < 0) g_cfg.accentHue += 360;
-            while (g_cfg.accentHue >= 360) g_cfg.accentHue -= 360;
-            applyAccent(g_cfg.accentHue);
-            break;
-        case CFG_RAINBOW:
-            g_cfg.rainbow = !g_cfg.rainbow;
             break;
         case CFG_REPEAT_DELAY:
             g_cfg.repeatDelayMs += d * 50;
@@ -784,7 +682,6 @@ void configOptionAdjustUnlocked(int i, int d) {
             g_lockFovTarget = g_cfg.fov;
             g_wantVisible = g_cfg.enabled;
             g_fovFromConfig = false;
-            applyAccent(g_cfg.accentHue);
             applyFontSelection();
             loadGuiStyle();
             deadops_ui::g_repeatInitial = g_cfg.repeatDelayMs / 1000.0f;
@@ -812,7 +709,6 @@ void configOptionSetValueUnlocked(int i, float value) {
         case CFG_WIDTH:        g_cfg.width = std::clamp(v, 420.0f, 1600.0f); g_sizeDirty = true; break;
         case CFG_HEIGHT:       g_cfg.height = std::clamp(v, 380.0f, 1200.0f); g_sizeDirty = true; break;
         case CFG_OPACITY:      g_cfg.opacity = std::clamp(v, 0.2f, 1.0f); applyLiveTheme(); break;
-        case CFG_HUE:          g_cfg.accentHue = std::clamp((int)v, 0, 359); applyAccent(g_cfg.accentHue); break;
         case CFG_REPEAT_DELAY: g_cfg.repeatDelayMs = std::clamp((int)v, 50, 1000); deadops_ui::g_repeatInitial = g_cfg.repeatDelayMs / 1000.0f; break;
         case CFG_REPEAT_RATE:  g_cfg.repeatRateMs = std::clamp((int)v, 20, 400); deadops_ui::g_repeatInterval = g_cfg.repeatRateMs / 1000.0f; break;
         case CFG_FOV:          g_cfg.fov = std::clamp((int)v, 40, 130); g_lockFovTarget = g_cfg.fov; fov::configure((float)g_cfg.fov, g_cfg.fovLock); break;
@@ -850,7 +746,6 @@ static void bindToStringImpl(const OpenBind& b, char* out, int cap) {
     if (!out[0]) snprintf(out, cap, "L1+TRIANGLE");
 }
 
-// Public wrapper.
 void bindToString(const OpenBind& b, char* out, int cap) {
     bindToStringImpl(b, out, cap);
 }
@@ -861,8 +756,7 @@ void configOptionAdjust(int i, int d) {
 }
 
 bool saveConfig() {
-    // The in-game Config tab writes the single authoritative file. Legacy
-    // files are regenerated from it, so probe keys can no longer be lost.
+    // The in-game CONFIG submenu writes the single authoritative file.
     char bindStr[64];
     bindToString(g_cfg.openBind, bindStr, sizeof(bindStr));
     char v[64];
@@ -879,8 +773,6 @@ bool saveConfig() {
     SETOV("font_size", "%.0f", g_cfg.fontSize);
     SETOV("font_face", "%d", g_cfg.fontFace);
     SETOV("opacity", "%.2f", g_cfg.opacity);
-    SETOV("accent_hue", "%d", g_cfg.accentHue);
-    SETOV("rainbow", "%d", g_cfg.rainbow ? 1 : 0);
     SETOV("repeat_delay_ms", "%d", g_cfg.repeatDelayMs);
     SETOV("repeat_rate_ms", "%d", g_cfg.repeatRateMs);
     SETOV("fov", "%d", g_cfg.fov);
@@ -969,10 +861,8 @@ OverlayConfig overlayDefaultConfig() {
     c.posX = 20.0f;  c.posY = 140.0f;
     c.width = 710.0f; c.height = 580.0f;
     c.fontSize = 20.0f;
-    c.fontFace = 0;
+    c.fontFace = 1; // embedded Metrophobic, never the Proggy/ImGui default
     c.opacity = 0.96f;
-    c.accentHue = 155;         // mint green
-    c.rainbow = false;
     c.repeatDelayMs = 250;
     c.repeatRateMs = 50;
     c.fov = 110;
@@ -1056,7 +946,7 @@ static void loadGuiStyle() {
 OverlayConfig overlayLoadConfig() {
     OverlayConfig c = overlayDefaultConfig();
 
-    // All settings now come from the single deadops.ini [overlay] section.
+    // Overlay settings come from [overlay]; GUI styling from [gui].
     // Clamp every numeric field so a hand-edited file cannot wedge ImGui.
     auto cf = [](float x, float lo, float hi) -> float {
         if (!std::isfinite(x)) return lo;
@@ -1074,8 +964,6 @@ OverlayConfig overlayLoadConfig() {
     c.fontSize     = cf((float)config::real("overlay", "font_size", c.fontSize), 12.0f, 40.0f);
     c.fontFace     = ci(config::integer("overlay", "font_face", c.fontFace), 0, kMaxFonts - 1);
     c.opacity      = cf((float)config::real("overlay", "opacity", c.opacity), 0.2f, 1.0f);
-    c.accentHue    = ci(config::integer("overlay", "accent_hue", c.accentHue), 0, 359);
-    c.rainbow      = config::boolean("overlay", "rainbow", c.rainbow);
     c.repeatDelayMs = ci(config::integer("overlay", "repeat_delay_ms", c.repeatDelayMs), 50, 1000);
     c.repeatRateMs  = ci(config::integer("overlay", "repeat_rate_ms", c.repeatRateMs), 20, 400);
 
@@ -1102,7 +990,6 @@ OverlayConfig overlayLoadConfig() {
     const char* bind = config::str("overlay", "open_bind", nullptr);
     if (bind) c.openBind = parseOpenBind(bind);
 
-    applyAccent(c.accentHue);
     loadGuiStyle();
     loadGuiPalette();
     return c;
@@ -1111,10 +998,7 @@ OverlayConfig overlayLoadConfig() {
 // One ImGui frame per game flip. Works in both T6 MP and ZM because the
 // overlay hooks the flip pipeline, not any game-specific render function.
 static void renderCallback(int flipIndex) {
-    // Dedup: if multiple flip hooks fire for the same buffer in one frame, only
-    // draw once. The flip index cycles 0..N so identical consecutive indexes
-    // mean the same physical frame -> skip the duplicate.
-    // Compare-and-swap: several flip hooks can fire for the same buffer on
+        // Compare-and-swap: several flip hooks can fire for the same buffer on
     // different threads. A plain load-then-store lets both draw the frame.
     // The three flip hooks pass different indices for the same physical
     // frame, so dedup on a short time window instead of the buffer index.
@@ -1134,18 +1018,18 @@ static void renderCallback(int flipIndex) {
     if (!render_context::begin_frame(flipIndex))
         return;
 
-    // Rainbow: derive the accent hue from the process time so the whole UI
-    // cycles color smoothly. applyAccent updates the shared C_ACCENT/C_ACCENT_D.
-    if (g_cfg.rainbow) {
-        uint64_t ms = sceKernelGetProcessTime() / 1000ULL;
-        applyAccent((int)((ms / 20ULL) % 360ULL)); // full cycle ~7.2s
-    }
-
     // One-time confirmation that the flip hook is actually driving frames.
     static bool s_loggedFirstFrame = false;
     if (!s_loggedFirstFrame) {
         s_loggedFirstFrame = true;
         if (isDebugLogEnabled()) dbgPrint("[overlay] first frame rendered (flipIndex=%d)", flipIndex);
+    }
+
+    // The GNM backend resets io.FontDefault to Fonts[0] after the font
+    // callback; re-apply the configured face once on the first frame.
+    {
+        static bool s_fontReapplied = false;
+        if (!s_fontReapplied) { s_fontReapplied = true; applyFontSelection(); }
     }
 
     render_context::update_frame();
@@ -1173,8 +1057,7 @@ static void renderCallback(int flipIndex) {
     // Force-start maintenance runs from the pad hook (single call site), so
     // the overlay render thread does not race it.
 
-    // Re-apply every live setting when deadops.ini changed on disk. menu::refresh()
-    // detects the edit; this block makes the overlay actually pick it up.
+    // Single owner for deadops.ini hot reload. The menu only reads live settings.
     config::reloadIfChanged();
     static uint64_t s_lastCfgRev = 0;
     uint64_t cfgRev = config::revision();
@@ -1228,9 +1111,7 @@ static void* init_thread(void*) {
     }
     if (g_initCancel.load(std::memory_order_acquire)) return nullptr;
 
-    OVL_LOG("overlay: calling MH_Initialize");
     int mh = MH_Initialize();
-    OVL_LOG("overlay: MH_Initialize returned %d", (int)mh);
     if (mh != MH_OK) {
         OVL_ERR("MH_Initialize FAILED: %d", (int)mh);
         g_active = false;
@@ -1241,23 +1122,18 @@ static void* init_thread(void*) {
     // through sceVideoOutSubmitFlip depending on SDK/runtime. Enable all three
     // so our callback fires regardless; a per-frame dedup guard below prevents
     // double-drawing if more than one path is taken in a single frame.
-    // T9 / Cold War: composite our overlay by injecting its DCB into the game's
-    // own submit batch (InjectDCB) via the proven flip detours. A separate
-    // games use the same proven detour path.
+    // Composite the overlay by injecting its DCB into the game's submit batch.
     const uint32_t flags = HookFlip | HookFlipForWorkload | HookFlipVideoOut
                          | FunctionImGui | InjectDCB;
 
     bool ok = false;
     if (g_initCancel.load(std::memory_order_acquire)) return nullptr;
-    OVL_LOG("overlay: calling render_context::create");
     try {
         ok = render_context::create(
             flags,
             renderCallback,
             [](ImGuiIO& io) {
-                // Preload every available font into the atlas ONCE. Switching
-                // face later is just an io.FontDefault pointer change (no atlas
-                // rebuild - the 4 MB garlic allocator can't reallocate it live).
+                // Preload faces once; switching later is a pointer change only.
                 g_fontCount = 0;
                 ImFont* def = io.Fonts->AddFontDefault(); // ~13px base
                 if (def && g_fontCount < kMaxFonts) {
@@ -1294,11 +1170,20 @@ static void* init_thread(void*) {
                         // directory_iterator may already yield an absolute
                         // path; never concatenate the directory twice.
                         std::string full = (!n.empty() && n[0] == '/') ? n : std::string(dir) + n;
+                        const char* base = strrchr(n.c_str(), '/');
+                        base = base ? base+1 : n.c_str();
+                        // Compare stems: the embedded face is "Metrophobic"
+                        // while a file is "Metrophobic.ttf".
+                        std::string stem = base;
+                        if (stem.size() > 4) stem.erase(stem.size() - 4);
+                        bool duplicate = false;
+                        for (int i = 0; i < g_fontCount; ++i) {
+                            if (!strcasecmp(g_fontNames[i], stem.c_str())) { duplicate = true; break; }
+                        }
+                        if (duplicate) continue; // embedded face wins; no double Metrophobic
                         ImFont* f = io.Fonts->AddFontFromFileTTF(full.c_str(), 13.0f);
                         if (f) {
                             g_fonts[g_fontCount] = f;
-                            const char* base = strrchr(n.c_str(), '/');
-                            base = base ? base+1 : n.c_str();
                             snprintf(g_fontNames[g_fontCount], sizeof(g_fontNames[0]), "%s", base);
                             ++g_fontCount;
                         } else OVL_WARN("font load FAILED: %s", full.c_str());
@@ -1322,7 +1207,6 @@ static void* init_thread(void*) {
 
     if (!ok) {
         OVL_ERR("create() returned FALSE - overlay NOT active (sigscan/hook failed?)");
-        // Leave g_active false so the pad TRIANGLE falls back to log refresh.
         return nullptr;
     }
 

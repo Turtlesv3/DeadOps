@@ -9,6 +9,21 @@ from io import BytesIO
 if sys.version_info[0] < 3:
     raise RuntimeError("This script requires Python 3.")
 
+def sanitize_build_paths(data):
+    """Replace absolute PRX output paths recorded by the linker with a neutral
+    placeholder of the same length, so the signed image carries no builder
+    username or local directory layout."""
+    pattern = re.compile(rb"[A-Za-z]:[\\/][^\x00]{1,240}?\.prx")
+    neutral = b"X:/build/DeadOps/source/ORBIS_Release/DeadOps.prx"
+
+    def replace(match):
+        original = match.group(0)
+        padded = neutral + b"/" * max(0, len(original) - len(neutral))
+        return padded[:len(original)]
+
+    return pattern.sub(replace, data)
+
+
 def int_with_base_type(val):
     """Converts a string or integer value to an integer, handling base prefixes."""
     return int(val, 0)
@@ -78,7 +93,7 @@ class ElfEHdr(object):
     FMT = '<4s5B6xB'
     EX_FMT = '<2HI3QI6H'
 
-    MAGIC = b'\x7FELF' # Changed to bytes literal
+    MAGIC = b'\x7FELF'
     CLASS64 = 0x2
     DATA2LSB = 0x1
     EM_X86_64 = 0x3E
@@ -550,7 +565,7 @@ class SignedElfFile(object):
     COMMON_HEADER_FMT = '<4s4B'
     EXT_HEADER_FMT = '<I2HQ2H4x'
 
-    MAGIC = b'\x4F\x15\x3D\x1D' # Changed to bytes literal
+    MAGIC = b'\x4F\x15\x3D\x1D'
     VERSION = 0x00
     MODE = 0x01
     ENDIAN = 0x01
@@ -888,8 +903,10 @@ fself_file_path = args.output
 
 print(f'loading elf file: {elf_file_path}')
 try:
-    # Use 'rb' for binary reading
+    # Sanitize before load so the ELF digest covers the shipped bytes.
     with open(elf_file_path, 'rb') as f:
+        elf_bytes = sanitize_build_paths(f.read())
+    with BytesIO(elf_bytes) as f:
         elf_file = ElfFile(ignore_shdrs=True)
         elf_file.load(f)
 except Exception as err:

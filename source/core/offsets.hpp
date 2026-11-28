@@ -17,6 +17,7 @@ namespace offsets {
 // T6 / BO2 1.11 - command executor.
 inline constexpr uint64_t T6_CBUF_ADDTEXT_RVA   = 0x368880ULL;
 inline constexpr uint64_t T6_CBUF_ALT_RVA       = 0x368490ULL; // legacy build variant
+inline constexpr uint64_t T6_CBUF_SP_RVA        = 0x3676A0ULL; // CUSA57548 1.10 single-player
 
 // T6 / BO2 1.11 - party / force-start path.
 inline constexpr uint64_t T6_PARTY_MODE_FN_RVA   = 0x36F230ULL;

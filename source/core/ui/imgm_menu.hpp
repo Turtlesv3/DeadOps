@@ -1,12 +1,11 @@
 #pragma once
 
 // Bridge between DeadOps' input/config/palette state and the ImGuiMMenu
-// popup renderer. ImMMenu owns only the rendering; all actions and navigation
-// still come from deadops_ui::consumeInput().
+// popup renderer. Actions and navigation are pumped from DeadOps' atomic
+// pad edges in pumpMenuInput().
 
 #include "menu.hpp"
 #include "imgm/Include.hpp"
-#include "aera_gui.hpp"
 
 #include <source/renderer/imgui/imgui_internal.h>
 
@@ -26,7 +25,7 @@ static C_ImMMenu g_menu;
 
 inline void initialize() {
     // Reuse DeadOps' embedded faces instead of baking more into the 4 MB atlas.
-    g_menu.Input.m_EnableNative = false; // gamepad comes from consumeInput()
+    g_menu.Input.m_EnableNative = false; // gamepad comes from the pad hook
     // Square is ImGui's NavGamepadMenu. Holding it opens ImGui's built-in
     // windowing overlay (focus/move/resize hints) - not a DeadOps menu.
     if (ImGuiContext* ctx = ImGui::GetCurrentContext())
@@ -58,19 +57,26 @@ inline void applyLayout() {
     // The DeadOps fontAt() bridge returned null on console even though the
     // atlas has three faces. Use the live ImGui default face directly.
     ImFont* fallback = ImGui::GetIO().FontDefault;
-    g_menu.Font.Icons = fallback;
-    g_menu.Font.Primary = fallback;
-    g_menu.Font.Header = fallback;
+    const auto face = [&](int id) {
+        ImFont* f = overlay::fontAt(id);
+        return f ? f : fallback;
+    };
+    g_menu.Font.Icons = face((int)s.faceBody);
+    g_menu.Font.Primary = face((int)s.faceBody);
+    g_menu.Font.Header = face((int)s.faceTitle);
     if (!g_menu.Font.AllLoaded()) return;
     g_menu.Font.IconsSize = bodyPx;
     g_menu.Font.PrimarySize = bodyPx;
     g_menu.Font.HeaderSize = titlePx;
+    g_menu.BreakSize = 13.f * s.fontBreak * 3.60f * g_fontScale;
+    g_menu.DescriptionSize = 13.f * s.fontDescription * 3.60f * g_fontScale;
+    g_menu.Padding = 10.f * s.padding / 2.1f;
     g_activeFont = g_menu.Font.Primary;
 
     g_menu.TitleHeight = disp.y * s.subtitleSize;
     g_menu.RowHeight = disp.y * s.optionSize;
-    g_menu.FooterHeight = disp.y * s.footerSize;
-    g_menu.DescriptionHeight = disp.y * s.descriptionHeight;
+    g_menu.FooterHeight = std::max(disp.y * s.footerSize, bodyPx * 2.8f);
+    g_menu.DescriptionHeight = std::max(disp.y * s.descriptionHeight, g_menu.DescriptionSize * 1.6f);
 
     const float panelPx = disp.x * width;
     const float headerH = disp.y * s.headerSize;
@@ -117,9 +123,9 @@ class ImmmActionValue : public C_ImMMenuItemValue {
 public:
     std::function<void()> onEnter;
     std::function<void(int)> onSide;
-    ImmmActionValue(const char* name, const char* value,
+    ImmmActionValue(const char* name, const char* value, ImU32 swatch,
                     std::function<void()> enter, std::function<void(int)> side)
-        : C_ImMMenuItemValue(name, value), onEnter(std::move(enter)), onSide(std::move(side)) {}
+        : C_ImMMenuItemValue(name, value, swatch), onEnter(std::move(enter)), onSide(std::move(side)) {}
     void Interaction() override { if (onEnter) onEnter(); }
     bool SideInteraction(int dir) override { if (onSide) onSide(dir); return true; }
 };
@@ -207,14 +213,17 @@ inline void addRows() {
                         name.c_str(), value, [opt] { opt->action(eActionType::Enter); }));
                 } else {
                     items.AddNewItem(new ImmmActionValue(
-                        name.c_str(), "", [opt] { opt->action(eActionType::Enter); }, nullptr));
+                        name.c_str(), "", 0, [opt] { opt->action(eActionType::Enter); }, nullptr));
                 }
                 break;
             }
             default: {
                 const std::string value = opt->valueText();
+                const ImU32 swatch = name == "SAVE COLORS"
+                    ? deadops_ui::paletteColor((deadops_ui::ColorRole)deadops_ui::g_colorSlot).pack()
+                    : 0;
                 items.AddNewItem(new ImmmActionValue(
-                    name.c_str(), value.c_str(),
+                    name.c_str(), value.c_str(), swatch,
                     [opt] { opt->action(eActionType::Enter); },
                     [opt](int dir) {
                         opt->action(dir < 0 ? eActionType::Left : eActionType::Right);
@@ -276,14 +285,20 @@ inline const char* runtimeLabel() {
 }
 
 inline void draw() {
-    deadops_ui::tickUIState(false); // ImMMenu owns navigation now
+    deadops_ui::tickUIState(); // ImMMenu owns navigation now
     // Re-scan the script folders while the menu is open so new/edited .gsc
     // files show up without a plugin reload.
     if (g_open) {
         static uint64_t s_nextRefreshUs = 0;
         const uint64_t now = sceKernelGetProcessTime();
         if (now >= s_nextRefreshUs) {
+            static int lastCount = -1;
             menu::refresh();
+            const int count = menu::overlayCount();
+            if (count != lastCount) {
+                lastCount = count;
+                g_rebuildPending = true; // make buildScripts() re-read the folder
+            }
             s_nextRefreshUs = now + 1000000ULL;
         }
     }
@@ -307,6 +322,7 @@ inline void draw() {
                     (void*)io.FontDefault, (int)io.Fonts->Fonts.Size, (int)g_open);
         }
         g_menuVisible = false;
+        drawToastsSafe();
         return; // never fall back to the legacy Aera design
     }
 
@@ -321,8 +337,8 @@ inline void draw() {
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
     const ImVec2 lo(g_menu.m_Pos.x * disp.x, g_menu.m_Pos.y * disp.y);
     const ImVec2 hi(lo.x + g_menu.m_FrameWidth, disp.y);
-    ImDrawList* fg = ImGui::GetForegroundDrawList();
-    fg->PushClipRect(lo, hi, true);
+    ImDrawList* menuDl = ImGui::GetBackgroundDrawList();
+    menuDl->PushClipRect(lo, hi, true);
 
     g_menu.Begin();
     addRows();
@@ -340,7 +356,7 @@ inline void draw() {
     g_menu.End();
     syncSelectionFromBase();
 
-    fg->PopClipRect();
+    menuDl->PopClipRect();
     publishMenuBounds(lo.y);
     drawToastsSafe();
 }

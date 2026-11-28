@@ -547,6 +547,19 @@ static const gameInfo* detectGameByTitleId(const char* titleId)
     if (!strncmp(titleId, "CUSA047", 7) || !strncmp(titleId, "CUSA048", 7))
         return gameById(IW7_ZM);
 
+    // Black Ops 1 (PS4 2026 release). Without this, the generic 0x31 asset
+    // scan falls through and misreports BO1 as T6_ZM.
+    if (!strncmp(titleId, "CUSA57547", 9) || !strncmp(titleId, "CUSA58530", 9) ||
+        !strncmp(titleId, "CUSA59244", 9)) {
+        for (const gameInfo& e : gameTable) {
+            if (e.id != T5_CP && e.id != T5_MP) continue;
+            const uintptr_t a = rebaseAddress(e.detect);
+            if (hasValidOffset(a) && safeStrStr(a, "ui_multiplayer"))
+                return &e;
+        }
+        return gameById(T5_CP);
+    }
+
     // Black Ops 4
     if (!strncmp(titleId, "CUSA111", 7) || !strncmp(titleId, "CUSA112", 7))
         return gameById(T8);

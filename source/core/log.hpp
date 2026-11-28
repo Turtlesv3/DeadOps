@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <array>
+
 // Tiered, bounded logger for DeadOps.
 //
 // Release builds keep ERROR/WARN/INFO in /data/DeadOps/log.txt and retain
@@ -25,6 +27,24 @@ namespace deadops
 			Trace,
 		};
 
+		namespace detail
+		{
+			// The full __FILE__ literal carries the builder's absolute source path.
+			// Reduce it to the last path component at compile time so no machine
+			// path is embedded in the shipped SPRX.
+			template <size_t N>
+			constexpr std::array<char, N> shortFileName(const char (&path)[N])
+			{
+				std::array<char, N> out{};
+				size_t last = 0;
+				for (size_t i = 0; i + 1 < N; ++i)
+					if (path[i] == '\\' || path[i] == '/') last = i + 1;
+				size_t n = 0;
+				for (size_t i = last; i + 1 < N; ++i) out[n++] = path[i];
+				return out;
+			}
+		}
+
 #if defined(_DEBUG)
 		constexpr bool kVerboseBuild = true;
 #else
@@ -42,7 +62,7 @@ namespace deadops
 		void writeLoc(Level lvl, const char* tag, const char* file, int line,
 			const char* fmt, ...);
 
-		// debug.txt can turn verbose logging on at runtime in a release build.
+		// [general] debug in deadops.ini turns verbose logging on in release builds.
 		void setVerbose(bool on);
 		bool isVerbose();
 
@@ -77,9 +97,13 @@ namespace deadops
 
 // Short macros so failure paths read cleanly. Tag is a subsystem name such as
 // "overlay", "config", "detour", "goldhen" - never a format string.
-#define DO_ERR(tag, ...)   ::deadops::log::writeLoc(::deadops::log::Level::Error,   tag, __FILE__, __LINE__, __VA_ARGS__)
-#define DO_WARN(tag, ...)  ::deadops::log::writeLoc(::deadops::log::Level::Warn,    tag, __FILE__, __LINE__, __VA_ARGS__)
-#define DO_INFO(tag, ...)  ::deadops::log::writeLoc(::deadops::log::Level::Info,    tag, __FILE__, __LINE__, __VA_ARGS__)
-#define DO_DBG(tag, ...)   ::deadops::log::writeLoc(::deadops::log::Level::Debug,   tag, __FILE__, __LINE__, __VA_ARGS__)
-#define DO_TRACE(tag, ...) ::deadops::log::writeLoc(::deadops::log::Level::Trace,   tag, __FILE__, __LINE__, __VA_ARGS__)
+#define DO_SOURCE ([]() -> const char* { \
+	static constexpr auto name = ::deadops::log::detail::shortFileName(__FILE__); \
+	return name.data(); \
+}())
+#define DO_ERR(tag, ...)   ::deadops::log::writeLoc(::deadops::log::Level::Error,   tag, DO_SOURCE, __LINE__, __VA_ARGS__)
+#define DO_WARN(tag, ...)  ::deadops::log::writeLoc(::deadops::log::Level::Warn,    tag, DO_SOURCE, __LINE__, __VA_ARGS__)
+#define DO_INFO(tag, ...)  ::deadops::log::writeLoc(::deadops::log::Level::Info,    tag, DO_SOURCE, __LINE__, __VA_ARGS__)
+#define DO_DBG(tag, ...)   ::deadops::log::writeLoc(::deadops::log::Level::Debug,   tag, DO_SOURCE, __LINE__, __VA_ARGS__)
+#define DO_TRACE(tag, ...) ::deadops::log::writeLoc(::deadops::log::Level::Trace,   tag, DO_SOURCE, __LINE__, __VA_ARGS__)
 #define DO_FATAL(tag, ...) ::deadops::log::fatal(tag, __VA_ARGS__)

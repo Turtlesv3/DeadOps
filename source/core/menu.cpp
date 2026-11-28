@@ -20,8 +20,6 @@
 #include <user_service.h>
 
 
-// backend data. Our scePadReadState hook sees the real frame state, so mirror it
-// there or ImGui navigation never sees a controller.
 #include <liborbisrender.h>
 
 // Shutdown coordination shared with main.cpp. Defined there; the pad hook
@@ -127,12 +125,17 @@ static void blockGameInput(ScePadData* data) {
 }
 
 // Block the game's pad only while the on-screen overlay owns the controller.
+// Buttons that closed the menu are swallowed until they are physically
+// released, so CIRCLE (or the open bind) cannot leak into the game on the
+// frame after the overlay hides.
+static uint32_t g_swallowMask = 0;
+static int g_swallowTouch = 0;
+
 static bool shouldBlockForMenu() {
     // Game input is blocked ONLY while the on-screen overlay is visible (the
     // menu owns the controller in that mode). When the overlay is hidden, game
-    // input is never touched â€” holding LB / any button during gameplay is 100%
-    // passed through to the game. The only out-of-overlay action is L1+TRIANGLE
-    // to re-open, which needs no input suppression.
+    // input is never touched - holding LB / any button during gameplay is 100%
+    // passed through to the game; only the configurable open bind re-opens.
     return overlay::isVisible();
 }
 
@@ -363,7 +366,8 @@ static void scanFolder(const char* folder) {
 }
 
 void refresh() {
-    config::reloadIfChanged(); // pick up deadops.ini edits without a reload
+    // Config reload is owned by the overlay render thread (always running).
+    // This function only reads the live settings.
     if (!g_game) return;
     static int s_lastLoggedCount = -1;
     scePthreadMutexLock(&g_menuLock);
@@ -444,7 +448,8 @@ void refresh() {
         g_itemCount = 0;
         scanFolder(g_game->folder);
 
-        if (g_groupPathCount > 0) {
+        if (g_groupPathCount > 0 &&
+            g_itemCount < (int)(sizeof(g_items) / sizeof(g_items[0]))) {
             ScriptItem* item = &g_items[g_itemCount++];
             snprintf(item->path, sizeof(item->path), "%s/maps", g_game->folder);
             snprintf(item->display, sizeof(item->display), "INJECT ALL (%d files)",
@@ -467,8 +472,8 @@ void refresh() {
     else
         g_selected = 0;
 
-    // Only log the menu count when it actually changes â€” refresh runs on every
-    // CIRCLE press, so logging unconditionally flooded the log.
+    // Only log the menu count when it changes; unconditional logging flooded the log.
+
     if (g_itemCount != s_lastLoggedCount) {
         menuLog("%d menu(s) configured", g_itemCount);
         s_lastLoggedCount = g_itemCount;
@@ -619,7 +624,7 @@ static void unloadSelected() {
     }
 }
 
-// Hooked scePadReadState â€” called by the game with its own handle/data.
+// Hooked scePadReadState - called by the game with its own handle/data.
 // (Named scePadReadState_h to match the createDetour macro.)
 static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
     PadInFlightGuard inFlight;
@@ -644,7 +649,6 @@ static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
     // are about to be destroyed). The real pad state still passes through.
     if (g_shuttingDown.load(std::memory_order_acquire) || !g_initialized) return ret;
 
-    console::tick(); // always runs, even if overlay rendering is stalled
     if (isT7()) t7_spt::tick(); // silently re-resolve the SPT slot until ready
 
     uint32_t buttons = data->buttons;
@@ -663,16 +667,21 @@ static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
     bool bindBefore = overlay::isOpenBindPressed(g_prevButtons, g_prevTouch);
     bool bindEdge = bindNow && !bindBefore;
 
-    // T9 injection is now driven from the ImGui overlay (Scripts tab), same as
-    // the other games. The old T2 two-finger "inject without GUI" fallback was
-    // removed - it conflicted with the overlay's input and is no longer needed.
 
+    const bool circleEdge = (buttons & 0x2000) && !(g_prevButtons & 0x2000);
     if (bindEdge && overlay::isActive()) {
+        const bool wasOpen = ovlVisible;
         overlay::toggle(); // open <-> close with the same combo
+        if (wasOpen) {
+            const overlay::OpenBind bind = overlay::getOpenBind();
+            g_swallowMask |= buttons & bind.buttons;
+            if (bind.touches) g_swallowTouch = touchNum;
+        }
     }
     else if (ovlVisible) {
         // The overlay owns all input while visible (tabs, config, actions).
         overlay::handlePadInput(buttons, g_prevButtons, touchNum);
+        if (circleEdge) g_swallowMask |= 0x2000; // CIRCLE backs out / closes
     }
 
     // Swallow pad state while the overlay owns the controller so navigating
@@ -680,7 +689,14 @@ static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
     // the real (unblocked) buttons captured before this point.
     if (shouldBlockForMenu()) {
         blockGameInput(data);
+    } else if (g_swallowMask) {
+        // Menu just closed: keep swallowing the closing button until release.
+        data->buttons &= ~g_swallowMask;
+        if (g_swallowTouch && data->touchData.touchNum == g_swallowTouch)
+            data->touchData.touchNum = 0;
     }
+    g_swallowMask &= buttons; // drop bits that have been released
+    if (!buttons && !touchNum) g_swallowTouch = 0;
 
     g_prevButtons = buttons;
     g_prevTouch = touchNum;
@@ -717,9 +733,7 @@ void init() {
     refresh();
 
     createDetour(scePadReadState, (uint64_t)(uintptr_t)scePadReadState);
-    if (scePadReadState_s)
-        menuLog("scePadReadState hooked (orig=%p)", (void*)scePadReadState_s);
-    else
+    if (!scePadReadState_s)
         DO_ERR("input", "scePadReadState hook FAILED");
 
     // Snapshot the configured script paths for bug reports. The menu list is

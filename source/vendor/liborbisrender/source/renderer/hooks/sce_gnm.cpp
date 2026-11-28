@@ -31,6 +31,9 @@ int render_context::sceGnmSubmitAndFlipCommandBuffers_h(uint32_t count, void* dc
 		                               (uintptr_t)current_lw_context->m_dcb.m_beginptr);
 
 		constexpr uint32_t kMaxDCBs = 16;
+		if (count >= kMaxDCBs) return sceGnmSubmitAndFlipCommandBuffer_d.invoke<int>(
+			count, dcbGpuAddrs, dcbSizesInBytes, ccbGpuAddrs, ccbSizesInBytes,
+			videoOutHandle, displayBufferIndex, flipMode, flipArg);
 		void*    new_dcbs     [kMaxDCBs] = {};
 		uint32_t new_dcb_sizes[kMaxDCBs] = {};
 		void*    new_ccbs     [kMaxDCBs] = {};
@@ -102,6 +105,9 @@ int render_context::sceGnmSubmitAndFlipCommandBuffersForWorkload_h(int workloadI
 		                               (uintptr_t)current_lw_context->m_dcb.m_beginptr);
 
 		constexpr uint32_t kMaxDCBs = 16;
+		if (count >= kMaxDCBs) return sceGnmSubmitAndFlipCommandBufferForWorkload_d.invoke<int>(
+			workloadId, count, dcbGpuAddrs, dcbSizesInBytes, ccbGpuAddrs, ccbSizesInBytes,
+			videoOutHandle, displayBufferIndex, flipMode, flipArg);
 		void*    new_dcbs     [kMaxDCBs] = {};
 		uint32_t new_dcb_sizes[kMaxDCBs] = {};
 		void*    new_ccbs     [kMaxDCBs] = {};

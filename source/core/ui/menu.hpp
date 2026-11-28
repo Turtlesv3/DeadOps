@@ -45,11 +45,11 @@ inline void (*g_closeCallback)() = nullptr;
 
 enum class eJustify : unsigned { Left = 0, Right = 1, Center = 2 };
 enum class eOptionTypes : unsigned {
-    Abstract = 0, Break = 1, Regular = 2, Submenu = 3, Player = 4,
+    Abstract = 0, Break = 1, Regular = 2, Submenu = 3,
     Toggle = 5, Number = 6, Vector = 7,
-    Base = Abstract // legacy DeadOps alias
+    Base = Abstract // default option type
 };
-enum class eActionType : unsigned { Enter = 0, Up = 1, Down = 2, Left = 3, Right = 4, Back = 5 };
+enum class eActionType : unsigned { Enter = 0, Up = 1, Down = 2, Left = 3, Right = 4 };
 
 struct color {
     u8 r{}, g{}, b{}, a{255};
@@ -58,15 +58,10 @@ struct color {
         : r((u8)(packed & 0xFF)), g((u8)((packed >> 8) & 0xFF)),
           b((u8)((packed >> 16) & 0xFF)), a((u8)((packed >> 24) & 0xFF)) {}
     ImU32 pack() const { return IM_COL32(r, g, b, a); }
-    // Aera parity; returned by value (Aera's pointer-to-local was a bug).
-    ImVec4 float4() const {
-        return ImVec4(r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
-    }
 };
 
 struct sprite {
-    std::string id;          // legacy alias used by the native path
-    std::string dictionary;  // Aera: m_dictionary
+    std::string id;          // sprite name used by the asset lookup
     std::string texture;     // Aera: m_texture
     float rotation{};        // Aera: m_rotation
 };
@@ -165,11 +160,11 @@ inline const char* const kColorNames[kColorCount] = {
 // Human-readable labels for the in-game slot picker. The ini keys above stay
 // stable so existing deadops.ini files keep working.
 inline const char* const kColorLabels[kColorCount] = {
-    "header bar", "header text", "subtitle bar", "subtitle text", "counter",
-    "row background", "row text", "selected row text", "break text",
-    "footer background", "footer text", "description background", "description text",
-    "slider track", "slider fill", "toggle on", "toggle off", "toast background", "toast text",
-    "selection highlight", "chevrons", "tooltip"
+    "Header bar", "Header text", "Subtitle bar", "Subtitle text", "Counter",
+    "Row background", "Row text", "Selected text", "Section label",
+    "Footer bar", "Footer text", "Description bg", "Description text",
+    "Slider track", "Slider fill", "Toggle on", "Toggle off", "Toast bg", "Toast text",
+    "Selection highlight", "Chevrons", "Tooltip"
 };
 inline color unpackColor(uint32_t v) {
     return color((u8)(v & 0xFF), (u8)((v >> 8) & 0xFF),
@@ -202,7 +197,7 @@ struct GuiStyle {
     float posX{0.14f}, posY{0.02f}, width{0.24f};
     float padding{2.1f}, scrollSpeed{12.0f}, cornerRadius{6.0f};
     float fontBody{0.34f}, fontTitle{0.50f}, fontBreak{0.35f}, fontDescription{0.30f};
-    float faceBody{0}, faceTitle{0}, faceBreak{0}, faceDescription{0};
+    float faceBody{1}, faceTitle{1}, faceBreak{1}, faceDescription{1}; // 1 = embedded Metrophobic
     // Packed IM_COL32 (AABBGGRR) values, one per ColorRole.
     uint32_t palette[kColorCount];
     GuiStyle() { std::memcpy(palette, kColorDefaults, sizeof(palette)); }
@@ -220,24 +215,7 @@ inline void setPaletteColor(ColorRole r, const color& c) {
     g_guiStyle.palette[(int)r] = packColor(c);
     g_colorEdited[(int)r] = true;
 }
-inline color clampEditColor(int r, int g, int b, int a) {
-    auto q = [](int v) -> u8 { return (u8)std::clamp(v, 0, 255); };
-    return color(q(r), q(g), q(b), q(a));
-}
 
-
-// Live theme colors, mirrored from overlay.cpp so the GUI layer has no
-// colour constants of its own.
-inline color g_uiAccent{0, 186, 255};
-inline color g_uiAccentD{0, 140, 200};
-inline color g_uiPanel{0, 0, 0, 180};
-inline color g_uiPanelDark{0, 0, 0, 220};
-inline color g_uiText{255, 255, 255};
-inline color g_uiTextSelected{10, 10, 10};
-inline color g_uiToggleOn{130, 214, 157};
-inline color g_uiToggleOff{200, 25, 80};
-inline color g_uiSlider{57, 116, 200};
-inline color g_uiSliderBg{4, 32, 57};
 // Set from overlay::applyFontSelection(); multiplied into every explicit
 // AddText size because ImGui's FontScaleMain does not affect sized AddText.
 inline float g_fontScale = 1.0f;
@@ -470,7 +448,7 @@ private:
 // ---- Framework state -----------------------------------------------------
 // All of the state below is owned by the render thread. The pad and init
 // threads never touch it directly; they post an open/close request here and
-// draw() applies it under g_uiStateLock.
+// the render thread applies it in tickUIState().
 // 0 = none, 1 = open, 2 = close.
 inline std::atomic<int> g_openRequest{0};
 inline std::once_flag g_initOnce;
@@ -511,12 +489,11 @@ inline void resetState() {
     g_base = 0.0f;
 }
 
-inline void consumeInput();
 inline std::atomic<bool> g_pending[6];
 inline std::atomic<bool> g_held[4];
 
-// Shared per-frame state/input tick for both the native and Aera layouts.
-inline void tickUIState(bool processInput = true) {
+// Shared per-frame state tick for the ImMMenu layout.
+inline void tickUIState() {
     // Apply open/close requests here, on the render thread. Doing this in
     // setOpen() from the pad hook raced push/pop on g_menus and g_open.
     const int req = g_openRequest.exchange(0, std::memory_order_acq_rel);
@@ -534,13 +511,12 @@ inline void tickUIState(bool processInput = true) {
         g_preserveStack = stackValid();
         g_pushMenu = false;
         for (auto& p : g_pending) p.store(false);
+        for (auto& h : g_held) h.store(false);
         // Keep the stack intact; reopen restores where the user left off.
     }
     if (!g_open || !stackValid()) return;
     if (g_pushMenu) { g_menus.push(g_menu); g_pushMenu = false; }
-    if (g_rebuildPending) { g_rebuildPending = false; rebuild(); }
     if (!g_open || !stackValid()) return;
-    if (processInput) consumeInput();
     if (g_rebuildPending) { g_rebuildPending = false; rebuild(); }
 }
 
@@ -557,7 +533,7 @@ struct toastItem {
 
 inline std::mutex g_toastMutex;
 inline std::vector<toastItem> g_toasts;
-// Live menu panel bounds in pixels, published by the Aera renderer so toasts
+// Live menu panel bounds in pixels, published by imgm::publishMenuBounds so toasts
 // can pick a corner that does not sit under the menu.
 inline ImFont* g_activeFont = nullptr;
 inline bool g_menuVisible = false;
@@ -567,11 +543,6 @@ inline float g_menuTopPx = 0.0f, g_menuBottomPx = 0.0f;
 inline color withAlpha(color c, float a) {
     return color(c.r, c.g, c.b, (u8)(std::clamp(a, 0.0f, 1.0f) * (float)c.a));
 }
-
-// Legacy aliases kept for compatibility with any external callers.
-inline constexpr color kToastInfo{64, 180, 255};
-inline constexpr color kToastGood{96, 224, 148};
-inline constexpr color kToastBad{255, 96, 96};
 
 inline color toastInfo() { return unpackColor(g_guiStyle.palette[(int)ColorRole::Header]); }
 inline color toastGood() { return unpackColor(g_guiStyle.palette[(int)ColorRole::ToggleOn]); }
@@ -608,6 +579,10 @@ inline void drawToasts() {
     // Pick a corner clear of the menu panel. Order: top-right, top-left,
     // bottom-right, bottom-left. Each toast stack is measured first.
     const float stackH = (float)g_toasts.size() * (row + gap);
+    float stackW = 0.f;
+    for (const auto& item : g_toasts)
+        stackW = std::max(stackW,
+            textWidth(toastFont, font * g_fontScale, item.text.c_str()) + 34.0f * scale);
     struct Corner { bool right, bottom; };
     static const Corner kCorners[] = {
         {true,false}, {false,false}, {true,true}, {false,true}
@@ -621,9 +596,9 @@ inline void drawToasts() {
     bool anchorRight = true;
     float baseY = disp.y * 0.055f;
     for (const Corner& c : kCorners) {
-        const float cx = c.right ? disp.x - margin - 160.0f * scale : margin;
+        const float cx = c.right ? disp.x - margin - stackW : margin;
         const float cy = c.bottom ? disp.y - margin - stackH : disp.y * 0.055f;
-        if (!overlaps(cx, cy, 160.0f * scale, stackH)) {
+        if (!overlaps(cx, cy, stackW, stackH)) {
             anchorRight = c.right; baseY = cy; break;
         }
     }
@@ -666,40 +641,5 @@ inline void queueInput(bool up, bool down, bool left, bool right,
     g_held[3].store(heldRight);
 }
 
-inline void consumeInput() {
-    if (!g_open || !stackValid()) return;
-    bool up = g_pending[0].exchange(false);
-    bool down = g_pending[1].exchange(false);
-    bool left = g_pending[2].exchange(false);
-    bool right = g_pending[3].exchange(false);
-    bool select = g_pending[4].exchange(false);
-    bool back = g_pending[5].exchange(false);
-
-    auto emitNav = [&](eActionType type) { currentMenu().action(type); };
-
-    // Vertical navigation: one step per frame, UP wins if both arrive.
-    if (up) emitNav(eActionType::Up);
-    else if (down) emitNav(eActionType::Down);
-
-    // Horizontal adjust is its OWN branch. A single vertical edge must never
-    // be able to swallow LEFT/RIGHT -- the GTA bases dispatch these separately.
-    if (left) emitNav(eActionType::Left);
-    else if (right) emitNav(eActionType::Right);
-
-    if (select) emitNav(eActionType::Enter);
-    else if (back) popMenu();
-
-    // Per-direction held repeat, one timer per axis, so holding LEFT keeps
-    // adjusting LEFT even while an unrelated direction is still latched.
-    static float repeatWait[4] = { g_repeatInitial, g_repeatInitial, g_repeatInitial, g_repeatInitial };
-    const float dt = ImGui::GetIO().DeltaTime;
-    for (int dir = 0; dir < 4; ++dir) {
-        if (!g_held[dir].load()) { repeatWait[dir] = g_repeatInitial; continue; }
-        repeatWait[dir] -= dt;
-        if (repeatWait[dir] > 0.0f) continue;
-        repeatWait[dir] = g_repeatInterval;
-        emitNav(static_cast<eActionType>(static_cast<int>(eActionType::Up) + dir));
-    }
-}
 
 } // namespace deadops_ui

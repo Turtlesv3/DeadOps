@@ -62,16 +62,6 @@ bool playerKick(int i);
 // IW7 direct action (1=perks 2=kick 3=teleport 4=freeze 5=god 6=ammo 7=launch).
 bool playerAction(int i, int action);
 
-// Force the ZM lobby match to start regardless of readiness/party state.
-// Clears the engine party-state bit that guards xpartygo, fires the command,
-// then restores the original flags a moment later.
-bool forceStartZombies();
-// True while the force-start override (ready/countdown/party gate) is active.
-bool forceStartActive();
-
-// Called once per frame (pad hook) to maintain the force-start override.
-void tick();
-
 // Last executor status message.
 void lastMessage(char* out, int cap);
 

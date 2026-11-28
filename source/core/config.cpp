@@ -108,14 +108,14 @@ namespace config
 
     // Caller holds g_configLock.
     static bool saveUnlocked() {
-        int fd = sceKernelOpen(kConfigPath,
+        static constexpr const char* kTmpPath = "/data/DeadOps/deadops.ini.tmp";
+        int fd = sceKernelOpen(kTmpPath,
             SCE_KERNEL_O_WRONLY | SCE_KERNEL_O_CREAT | SCE_KERNEL_O_TRUNC, 0777);
         if (fd < 0) {
-            DO_ERR("config", "cannot open %s for write (rc=%d)", kConfigPath, fd);
+            DO_ERR("config", "cannot open %s for write (rc=%d)", kTmpPath, fd);
             return false;
         }
 
-        std::string current;
         auto writeLine = [&](const char* s) -> bool {
             const int len = (int)strlen(s);
             int off = 0;
@@ -123,7 +123,7 @@ namespace config
                 int n = sceKernelWrite(fd, s + off, len - off);
                 if (n <= 0) {
                     DO_ERR("config", "write to %s failed at offset %d (rc=%d)",
-                        kConfigPath, off, n);
+                        kTmpPath, off, n);
                     return false;
                 }
                 off += n;
@@ -150,6 +150,10 @@ namespace config
         }
 
         sceKernelClose(fd);
+        if (sceKernelRename(kTmpPath, kConfigPath) < 0) {
+            DO_ERR("config", "cannot replace %s with %s", kConfigPath, kTmpPath);
+            return false;
+        }
         g_mtime = fileMtime();
         g_revision.fetch_add(1, std::memory_order_acq_rel);
         return true;
@@ -193,6 +197,12 @@ namespace config
         }
 
         std::lock_guard<std::mutex> lock(g_configLock);
+        // A second caller may have reloaded while this thread was reading the
+        // file. Re-check under the write lock so we parse and log once.
+        if (m == g_mtime) {
+            free(text);
+            return;
+        }
         g_entries.clear();
         parseBuffer(text);
         free(text);

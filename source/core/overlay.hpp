@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 // ImGui-based on-screen menu for DeadOps, built on liborbisrender.
-// Renders a tabbed window (Scripts / Config / Info) via a flip hook so it works
+// Renders the ImGuiMMenu window (SCRIPTS / CONFIG / TOOLS / PLAYERS) via a flip hook
 // in T6 MP/ZM/SP and T7. While visible, the overlay owns controller input.
 
 struct ImFont;
@@ -24,10 +24,8 @@ struct OverlayConfig {
     float posX, posY;
     float width, height;    // window size
     float fontSize;
-    int fontFace;           // index into preloaded fonts (0 = default)
+    int fontFace;           // index into preloaded fonts (1 = embedded Metrophobic)
     float opacity;          // window transparency 0.2 - 1.0
-    int accentHue;          // 0-359 degrees for the accent color
-    bool rainbow;           // cycle the accent hue continuously
     int repeatDelayMs;      // hold-to-repeat initial delay
     int repeatRateMs;       // hold-to-repeat interval
     int fov;                // desired field of view (40-130), applied to cg_fov
