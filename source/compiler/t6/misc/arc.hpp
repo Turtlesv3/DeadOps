@@ -12,7 +12,5 @@
 
 #include "interfaces/exception.hpp"
 #include "interfaces/assembler.hpp"
-#include "interfaces/disassembler.hpp"
 #include "interfaces/compiler.hpp"
-#include "interfaces/decompiler.hpp"
 #include "interfaces/context.hpp"

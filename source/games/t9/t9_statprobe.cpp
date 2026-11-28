@@ -12,7 +12,6 @@ namespace t9_statprobe
     static constexpr uint64_t kStatusArrayVA  = 0x00B2EB240ULL; // dword_B2EB240[]
     static constexpr uint64_t kErrBufVA       = 0x01A214E0ULL; // prematch error log buffer (1024)
 
-    static constexpr char kProbeFile[] = "/data/DeadOps/statprobe.txt";
 
     static uint64_t g_base = 0;
     static uint64_t g_statusArray = 0;
@@ -38,7 +37,6 @@ namespace t9_statprobe
         vsnprintf(body, sizeof(body), fmt, va);
         va_end(va);
 
-        // File logging is disabled; statprobe.txt is intentionally not written.
         logPrint("[STATPB] ", "%s", body);
     }
 
@@ -126,9 +124,7 @@ namespace t9_statprobe
         return nullptr;
     }
 
-    // NOTE: the prematch-validator detour was removed. Its 15-argument mixed
-    // int/__m128 prototype crashed T9 at map load on retail. The probe is now
-    // strictly read-only (status array + error buffer polling).
+    // Read-only probe: the validator detour crashed T9 at map load on retail.
 
     void init(uint64_t base)
     {

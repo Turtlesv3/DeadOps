@@ -46,10 +46,6 @@ inline auto starts_with(std::string_view s, std::string_view p) -> bool
     return s.size() >= p.size() && s.compare(0, p.size(), p) == 0;
 }
 
-inline auto ends_with(std::string_view s, std::string_view p) -> bool
-{
-    return s.size() >= p.size() && s.compare(s.size() - p.size(), p.size(), p) == 0;
-}
 
 inline auto hex_upper(u64 v) -> std::string
 {

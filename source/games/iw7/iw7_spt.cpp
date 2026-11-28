@@ -56,10 +56,6 @@ static std::mutex g_offsetsMutex;
 static char* g_hookData         = nullptr;   // gscbin container (malloc'd)
 static size_t g_hookDataSize    = 0;
 static uint64_t g_hookAsset     = 0;
-static void* g_loaderStub       = nullptr;
-static detour g_loaderDetour    = {};
-static void* g_loader2Stub      = nullptr;
-static detour g_loader2Detour   = {};
 
 // The lookup at 0x11819AC is intercepted: the real DB_FindXAssetHeader runs
 // first, and when the returned script is a precache stub a fake asset header
@@ -152,7 +148,7 @@ static ExtraPatch g_extraPatches[] = {
 static bool readBytes(void* dst, uint64_t addr, uint32_t len);
 static bool writeBytes(void* src, uint64_t addr, uint32_t len);
 
-// Desired FOV from overlay.ini, set once by init via overlay config.
+// Desired FOV from the overlay config, set once by init.
 static int g_desiredFov = 0;
 void setDesiredFov(int v) { g_desiredFov = v; }
 
@@ -482,7 +478,7 @@ static bool findAssetByHash(uint32_t hash, uint64_t* outAsset, uint32_t* outInde
     if (!g_bucketCount || !g_entrySize || !g_assetType) return false;
     uint32_t bucket = hash % g_bucketCount;
     uint32_t idx = 0;
-    if (!readBytes(&idx, g_hashTable + g_slide + bucket * 4, sizeof(idx))) return false;
+    if (!readBytes(&idx, g_hashTable + g_slide + (uint64_t)bucket * 4, sizeof(idx))) return false;
 
     for (int step = 0; step < 64 && idx && idx != 0xFFFFFFFFu; ++step) {
         uint64_t entry = g_entryArray + g_slide + idx * g_entrySize;
@@ -791,7 +787,6 @@ bool init(uintptr_t base, size_t size) {
     g_base = base; g_size = size;
     reloadConfig();          // loads offsets + inject.conf
     resolveSlide();          // globals stay image-relative; uses add g_slide
-    // The loader detour is installed on first injection (injectByHash).
     g_ready = true;
     if (g_runDiscover) {
         g_discoverCancel.store(false, std::memory_order_release);
@@ -811,8 +806,6 @@ void shutdown() {
     { std::lock_guard<std::mutex> lock(g_substMutex);
       applyUnlockAllItems(false); }
     for (auto& a : g_applied) if (a.active) restoreByHash(a.hash);
-    if (g_loaderStub) { detourDetach(&g_loaderDetour); g_loaderStub = nullptr; }
-    if (g_loader2Stub) { detourDetach(&g_loader2Detour); g_loader2Stub = nullptr; }
     g_hookData = nullptr; g_hookDataSize = 0; g_hookAsset = 0;
     g_ready = false; g_base = 0; g_size = 0;
 }

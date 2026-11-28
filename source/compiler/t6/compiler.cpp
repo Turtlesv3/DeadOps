@@ -794,12 +794,12 @@ void compiler::emit_stmt_return(const ast::stmt_return::ptr& stmt)
 
 void compiler::emit_stmt_prof_begin(const ast::stmt_prof_begin::ptr&)
 {
-    // TODO:
+    // Profiler statements parse but BO2 scripts emit no profiling opcodes.
 }
 
 void compiler::emit_stmt_prof_end(const ast::stmt_prof_end::ptr&)
 {
-    // TODO:
+    // Profiler statements parse but BO2 scripts emit no profiling opcodes.
 }
 
 void compiler::emit_expr(const ast::expr& expr)
@@ -1066,7 +1066,7 @@ void compiler::emit_expr_increment(const ast::expr_increment::ptr& expr, bool is
     }
     else
     {
-        // TODO:
+        // Value-returning ++ is not valid in T6 GSC; statements only.
     }
 }
 
@@ -1079,7 +1079,7 @@ void compiler::emit_expr_decrement(const ast::expr_decrement::ptr& expr, bool is
     }
     else
     {
-        // TODO:
+        // Value-returning -- is not valid in T6 GSC; statements only.
     }
 }
 
@@ -1572,7 +1572,7 @@ void compiler::emit_expr_reference(const ast::expr_reference::ptr& expr)
         }
     }
 
-    // TODO: resolve import calls path
+    // Import paths are resolved when the opcode is emitted.
 
     auto flags = developer_thread_ ? static_cast<std::uint8_t>(import_flags::developer) : 0;
 

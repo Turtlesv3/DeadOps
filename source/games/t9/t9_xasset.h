@@ -41,8 +41,6 @@ bool unapply(int i);
 // Live injected state (not the config flag).
 bool isApplied(int i);
 
-// Called every frame from the pad hook; currently a no-op. The game links the
-// redirected buffer itself on the next parsetree build (map load).
 void tick();
 
 void shutdown();
