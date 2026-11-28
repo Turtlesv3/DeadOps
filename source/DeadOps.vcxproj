@@ -22,6 +22,11 @@
     <ClCompile Include="core\log.cpp" />
     <ClCompile Include="core\ini.cpp" />
     <ClCompile Include="core\config.cpp" />
+    <ClCompile Include="core\t5_checksum.cpp" />
+    <ClCompile Include="core\sprx_compat.cpp" />
+    <ClCompile Include="core\gsc_scan.cpp" />
+    <ClCompile Include="core\inject.cpp" />
+    <ClCompile Include="core\forcehost.cpp" />
     <!-- Detour engine (game-agnostic) -->
     <ClCompile Include="detour\detour.cpp" />
     <ClCompile Include="detour\hde64.c" />
@@ -66,6 +71,12 @@
     <ClInclude Include="core\build_info.hpp" />
     <ClInclude Include="core\ini.h" />
     <ClInclude Include="core\config.hpp" />
+    <ClInclude Include="core\t5_checksum.hpp" />
+    <ClInclude Include="core\t5_checksum_table.hpp" />
+    <ClInclude Include="core\sprx_compat.hpp" />
+    <ClInclude Include="core\gsc_scan.hpp" />
+    <ClInclude Include="core\inject.hpp" />
+    <ClInclude Include="core\forcehost.hpp" />
     <ClInclude Include="core\embedded_assets.hpp" />
     <!-- Detour engine -->
     <ClInclude Include="detour\detour.hpp" />
@@ -137,12 +148,6 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <PlatformToolset>Clang</PlatformToolset>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
-    <PlatformToolset>v120</PlatformToolset>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
-    <PlatformToolset>v120</PlatformToolset>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup Condition="'$(DebuggerFlavor)'=='ORBISDebugger'" Label="OverrideDebuggerDefaults">

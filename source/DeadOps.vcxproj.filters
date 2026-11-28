@@ -80,5 +80,50 @@
     <ClInclude Include="games\t9\t9_xasset.h"><Filter>games\t9</Filter></ClInclude>
     <ClInclude Include="games\t9\t9_statprobe.h"><Filter>games\t9</Filter></ClInclude>
     <ClInclude Include="games\iw7\iw7_spt.h"><Filter>games\iw7</Filter></ClInclude>
+    <!-- synced from DeadOps.vcxproj -->
+    <ClCompile Include="core\log.cpp"><Filter>core</Filter></ClCompile>
+    <!-- synced from DeadOps.vcxproj -->
+    <ClInclude Include="core\offsets.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\log.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\build_info.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\config.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\embedded_assets.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="compiler\stdinc.hpp"><Filter>compiler</Filter></ClInclude>
+    <ClInclude Include="compiler\gsc_compile.hpp"><Filter>compiler</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\assembler.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\compiler.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\context.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\decompiler.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\disassembler.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\lexer.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\parser.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\resolver.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\t6.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\misc\arc.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\misc\block.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\misc\location.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\misc\nodetree.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\misc\types.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\misc\interfaces\assembler.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\misc\interfaces\compiler.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\misc\interfaces\context.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\misc\interfaces\decompiler.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\misc\interfaces\disassembler.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\t6\misc\interfaces\exception.hpp"><Filter>compiler\t6</Filter></ClInclude>
+    <ClInclude Include="compiler\utils\reader.hpp"><Filter>compiler\utils</Filter></ClInclude>
+    <ClInclude Include="compiler\utils\string.hpp"><Filter>compiler\utils</Filter></ClInclude>
+    <ClInclude Include="compiler\utils\writer.hpp"><Filter>compiler\utils</Filter></ClInclude>
+    <ClCompile Include="core\t5_checksum.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\sprx_compat.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\gsc_scan.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\inject.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\forcehost.cpp"><Filter>core</Filter></ClCompile>
+    <ClInclude Include="core\t5_checksum.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\t5_checksum_table.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\sprx_compat.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\gsc_scan.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\inject.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\forcehost.hpp"><Filter>core</Filter></ClInclude>
+    <ClCompile Include="core\ui\menu.cpp"><Filter>core</Filter></ClCompile>
   </ItemGroup>
 </Project>

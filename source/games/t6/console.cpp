@@ -26,7 +26,6 @@ static CbufAddText_t g_Cbuf = nullptr;
 static uint64_t g_gameBase = 0;
 static constexpr uint64_t kPartyModeFnRva   = offsets::T6_PARTY_MODE_FN_RVA;
 static constexpr uint64_t kReadyCountFnRva  = offsets::T6_READY_COUNT_FN_RVA;
-static bool g_partyHookInstalled = false;
 static char g_msg[128] = "Cbuf not available";
 
 // Guards g_msg plus the shared player snapshot (g_players / g_playerCount).
@@ -65,13 +64,6 @@ bool console::init(uint64_t base, uint64_t rva) {
 }
 
 void console::shutdown() {
-    if (g_partyHookInstalled && g_gameBase) {
-        MH_DisableHook((void*)(g_gameBase + kPartyModeFnRva));
-        MH_RemoveHook((void*)(g_gameBase + kPartyModeFnRva));
-        MH_DisableHook((void*)(g_gameBase + kReadyCountFnRva));
-        MH_RemoveHook((void*)(g_gameBase + kReadyCountFnRva));
-        g_partyHookInstalled = false;
-    }
     g_Cbuf = nullptr;
 }
 bool console::available() { return g_Cbuf != nullptr || isIw7(); }
@@ -168,8 +160,7 @@ bool console::iw7IsInGame() {
     // active injection is a reliable "in a match" signal even when the mapname
     // dvar can't be read (builds with a different dvar layout).
     if (iw7::isApplied(0)) return true;
-    constexpr uint64_t IW7_MAPNAME_SLOT = 0x3E9A6E8ULL;
-    uint64_t slot = iw7Addr(IW7_MAPNAME_SLOT);
+    uint64_t slot = iw7Addr(offsets::IW7_MAPNAME_SLOT);
     if (!hasValidOffset(slot)) {
         dbgPrint("[FOVDBG] bad slot 0x%llX", (unsigned long long)slot);
         return false;
@@ -249,18 +240,9 @@ struct Feature { const char* name; const char* cmds; };
 // when changed through `set`, so they are deliberately not listed.
 static const Feature g_featT6[] = {
     // ---- SESSION -----------------------------------------------------------
-    // One-button force start: marks everyone ready, skips the GSC countdown
-    // (gts prematchperiod 0) and fires xpartygo. Press again to turn it off.
-    { "Force start ZM match",
-      "set party_minplayers 1\n"
-      "set party_readyPercentRequired 0\n"
-      "set party_editingsettings 0\n"
-      "gts prematchperiod 0\n"
-      "xpartygo" },
     { "EXIT: disconnect",     "disconnect" },
     { "Restart round (fast)", "fast_restart" },
     { "Restart map",          "map_restart" },
-    { "Reconnect session",    "reconnect" },
     { "Cycle map",            "map_rotate" },
 
     // ---- STATS -------------------------------------------------------------
@@ -339,7 +321,7 @@ const char* console::featureName(int i) {
 // Matched by name so reordering entries can't desync the header.
 const char* console::featureSection(int i) {
     static const char* const kFirst[] = {
-        "UNLOCK ALL LOOT (variants/camos)", "Force start ZM match", "Level 55 (rank)",
+        "UNLOCK ALL LOOT (variants/camos)", "EXIT: disconnect", "Level 55 (rank)",
         "Restore dvars", "Run custom cmd.txt"
     };
     static const char* const kLabel[] = { "SESSION", "SESSION", "STATS", "UTILITIES", "CUSTOM" };
@@ -389,15 +371,10 @@ bool console::runFeature(int i) {
         return true;
     }
     if (i >= 0 && i < c) {
-        // Direct party-state bypass — see forceStartZombies().
+        // Direct party-state bypass.
         if (!strcmp(set[i].name, "Dump all GSC (memory scan)")) {
             dumpAllGscMemory();
             setMessage("GSC memory scan started");
-            return true;
-        }
-        if (!strcmp(set[i].name, "Force start ZM match")) {
-            bool on = forceStartZombies();
-            setMessage("Force start %s", on ? "ON" : "OFF");
             return true;
         }
         bool ok = runCmds(set[i].cmds);
@@ -651,196 +628,6 @@ bool console::playerKick(int i) {
     g_Cbuf(0, cmd);
     setMessageUnlocked("Kicked %s", p->name);
     return true;
-}
-
-// ---- Force start ZM match -------------------------------------------------
-// sub_36F230() reads bit 2 of dword_242F158. While that bit is set, xpartygo
-// refuses to force-start a populated party and the lobby readiness gate stays
-// active. Clearing it makes xpartygo start immediately. We restore the original
-// flags shortly after so normal party behaviour is unaffected.
-static constexpr uint64_t kPartyStateFlagsRva = offsets::T6_PARTY_STATE_FLAGS_RVA;
-static constexpr uint64_t kPlayerCountFnRva  = offsets::T6_PLAYER_COUNT_FN_RVA;
-static constexpr uint64_t kPartyStructPtrRva  = offsets::T6_PARTY_STRUCT_PTR_RVA;
-static constexpr uint32_t kCountdownDeadlineOff = 41276; // party + 0xA154
-static uint32_t g_savedPartyFlags = 0;
-static uint64_t g_partyStruct = 0;
-static uint32_t g_savedCountdown = 0;
-static bool g_skipCountdown = false;
-static bool g_forceAllReady = false;
-static bool g_loggedCountdownSkip = false;
-
-typedef char (*PartyModeFn)();
-typedef long long (*CountFn)(void*); // sub_1340B0 / sub_1352E0
-static PartyModeFn g_origPartyMode = nullptr;
-static CountFn g_origReadyCount = nullptr;
-static CountFn g_origPlayerCount = nullptr;
-static bool g_forcePartyMode = false;
-
-bool console::forceStartActive() {
-    return g_forceAllReady || g_skipCountdown || g_forcePartyMode;
-}
-
-// Only sub_36F230() is affected — other readers of the global flag see the
-// untouched value. Inert unless a force-start is in progress.
-static char hookPartyMode() {
-    if (g_forcePartyMode) return 0;
-    return g_origPartyMode ? g_origPartyMode() : 0;
-}
-
-// sub_158DD0 computes (ready = sub_1352E0, notReady = players - ready) and
-// passes both to the ready-percentage gate. Reporting every connected player
-// as ready makes that gate pass, so the lobby stops waiting for others.
-static long long hookReadyCount(void* party) {
-    if (!g_forcePartyMode)
-        return g_origReadyCount ? g_origReadyCount(party) : 0;
-    return g_origPlayerCount ? g_origPlayerCount(party) : 8;
-}
-
-static bool installPartyHook(uint64_t base) {
-    if (g_partyHookInstalled) return true;
-    MH_STATUS initSt = MH_Initialize();
-    if (initSt != MH_OK && initSt != MH_ERROR_ALREADY_INITIALIZED) {
-        dbgPrint("[cbuf] MH_Initialize FAILED: %d", (int)initSt);
-        return false;
-    }
-    void* target = (void*)(base + kPartyModeFnRva);
-    MH_STATUS st = MH_CreateHook(target, (void*)&hookPartyMode, (void**)&g_origPartyMode);
-    if (st != MH_OK && st != MH_ERROR_ALREADY_CREATED) {
-        dbgPrint("[cbuf] party hook create FAILED: %d", (int)st);
-        return false;
-    }
-    st = MH_EnableHook(target);
-    if (st != MH_OK) {
-        dbgPrint("[cbuf] party hook enable FAILED: %d", (int)st);
-        return false;
-    }
-
-    // Ready-count hooks: lie to the readiness gate so all players count ready.
-    void* rcTarget = (void*)(base + kReadyCountFnRva);
-    MH_STATUS rcSt = MH_CreateHook(rcTarget, (void*)&hookReadyCount,
-                                   (void**)&g_origReadyCount);
-    if (rcSt == MH_OK) rcSt = MH_EnableHook(rcTarget);
-    if (rcSt != MH_OK) {
-        dbgPrint("[cbuf] ready-count hook FAILED: %d", (int)rcSt);
-        MH_DisableHook(target);
-        MH_RemoveHook(target);
-        return false;
-    }
-    // Keep a direct pointer to the real count function (no hook needed).
-    g_origPlayerCount = reinterpret_cast<CountFn>((unsigned long long)(base + kPlayerCountFnRva));
-
-    g_partyHookInstalled = true;
-    dbgPrint("[cbuf] force-start hooks installed (mode=%llX ready=%llX count=%llX)",
-             (unsigned long long)(base + kPartyModeFnRva),
-             (unsigned long long)(base + kReadyCountFnRva),
-             (unsigned long long)(base + kPlayerCountFnRva));
-    return true;
-}
-
-bool console::forceStartZombies() {
-    if (!g_Cbuf || !g_gameBase) return false;
-
-    // One button toggles the whole override on/off.
-    if (g_forceAllReady || g_skipCountdown || g_forcePartyMode) {
-        g_forceAllReady = false;
-        g_skipCountdown = false;
-        g_forcePartyMode = false;
-        // The party struct can be freed/reallocated on map change. Only
-        // restore while the live pointer still matches the one we patched.
-        uint64_t liveParty = 0;
-        safeGameRead(g_gameBase + kPartyStructPtrRva, &liveParty, sizeof(liveParty));
-        if (liveParty == g_partyStruct && liveParty > 0x100000ULL &&
-            liveParty < 0x90000000ULL && g_savedCountdown) {
-            uint32_t* deadline = reinterpret_cast<uint32_t*>(
-                (unsigned long long)(liveParty + kCountdownDeadlineOff));
-            *deadline = g_savedCountdown;
-        }
-        if (g_savedPartyFlags) {
-            uint32_t* flags = reinterpret_cast<uint32_t*>(
-                (unsigned long long)(g_gameBase + kPartyStateFlagsRva));
-            *flags = g_savedPartyFlags;
-        }
-        g_partyStruct = 0;
-        g_savedCountdown = 0;
-        g_savedPartyFlags = 0;
-        dbgPrint("[cbuf] force-start OFF (original state restored)");
-        return false;
-    }
-
-    installPartyHook(g_gameBase);
-    g_forcePartyMode = true;
-    g_forceAllReady = true;    // every connected player marked ready each frame
-    g_skipCountdown = true;    // countdown deadline zeroed each frame
-    g_loggedCountdownSkip = false;
-
-    uint32_t* flags = reinterpret_cast<uint32_t*>(
-        (unsigned long long)(g_gameBase + kPartyStateFlagsRva));
-    if (safeGameRead(g_gameBase + kPartyStateFlagsRva, &g_savedPartyFlags,
-                     sizeof(g_savedPartyFlags)))
-        *flags = g_savedPartyFlags & ~4u; // party/host gate off
-
-    safeGameRead(g_gameBase + kPartyStructPtrRva, &g_partyStruct, sizeof(g_partyStruct));
-    if (g_partyStruct > 0x100000ULL && g_partyStruct < 0x90000000ULL) {
-        uint32_t* deadline = reinterpret_cast<uint32_t*>(
-            (unsigned long long)(g_partyStruct + kCountdownDeadlineOff));
-        g_savedCountdown = *deadline;
-        *deadline = 0;
-    } else {
-        g_partyStruct = 0;
-    }
-    dbgPrint("[cbuf] force-start ON (party=0x%llX)", (unsigned long long)g_partyStruct);
-
-    // Open the dvar gates and fire the launch command.
-    g_Cbuf(0, "set party_minplayers 1");
-    g_Cbuf(0, "set party_readyPercentRequired 0");
-    g_Cbuf(0, "set party_editingsettings 0");
-    // The actual pre-match countdown is level.prematchperiod, read from the
-    // gametype setting "prematchperiod" in _globallogic.gsc::prematchperiod().
-    // Zero it so the game calls matchstarttimerskip() and starts immediately.
-    g_Cbuf(0, "gts prematchperiod 0");
-    g_Cbuf(0, "xpartygo");
-    return true;
-}
-
-void console::tick() {
-    if (!g_forceAllReady || !g_gameBase) return;
-    uint64_t party = 0;
-    safeGameRead(g_gameBase + kPartyStructPtrRva, &party, sizeof(party));
-    if (party <= 0x100000ULL || party >= 0x90000000ULL) return;
-    // The dump reads up to +41288 and the ready writes up to +328*8+569.
-    if (readableEnd(party, 41288) < party + 41288) return;
-    uint8_t* p = reinterpret_cast<uint8_t*>(party);
-
-    // One dump per second while forced, so we can see what Ready Up changes.
-    static uint64_t s_lastDump = 0;
-    uint64_t now = sceKernelGetProcessTime();
-    if (now - s_lastDump > 1000000ULL) {
-        s_lastDump = now;
-        dbgPrint("[cbuf] party dump s0=%d r0=%d s1=%d r1=%d f41204=%d d41276=%u f41284=%d",
-                 (int)p[528], (int)p[569], (int)p[856], (int)p[897],
-                 (int)*(uint32_t*)(p + 41204), (unsigned)*(uint32_t*)(p + 41276),
-                 (int)*(int*)(p + 41284));
-    }
-
-    // Force every connected client ready (state at 528+328*i, ready at +41).
-    for (int i = 0; i < 8; ++i) {
-        uint8_t* state = p + 528 + 328 * i;
-        if (*state >= 3) p[569 + 328 * i] = 1;
-    }
-
-    // Zero the Start Match countdown deadline as soon as the game sets it.
-    if (g_skipCountdown) {
-        uint32_t* deadline = reinterpret_cast<uint32_t*>(
-            (unsigned long long)(party + kCountdownDeadlineOff));
-        if (*deadline != 0) {
-            uint32_t was = *deadline;
-            *deadline = 0;
-            if (!g_loggedCountdownSkip) {
-                dbgPrint("[cbuf] skipped match countdown (%u -> 0)", was);
-                g_loggedCountdownSkip = true;
-            }
-        }
-    }
 }
 
 void console::lastMessage(char* out, int cap) {
