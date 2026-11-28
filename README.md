@@ -11,6 +11,9 @@ title needs an already-compiled `.gsc`/`.gscc`/serialized ScriptFile blob.
 1. Copy `DeadOps.sprx` to **`/data/DeadOps/DeadOps.sprx`** on the console.
    That is the canonical location. A copy in `/data/GoldHEN/plugins/` also works,
    but keep the path in `plugins.ini` pointing at whichever copy you use.
+   For a fresh install, copy `config/deadops.ini.example` to
+   `/data/DeadOps/deadops.ini` — that is the shipped default config (panel
+   layout, colours, binds and all title-specific delays).
 2. In GoldHEN, enable **Plugin Settings -> Enable Plugins Loader**.
 3. Edit **`/data/GoldHEN/plugins.ini`** and add DeadOps under `[default]` (every
    title) or under your game's title-ID section:
@@ -86,7 +89,6 @@ Root submenus:
 - **CONFIG** - appearance, input, game and overlay rows, plus STYLE shortcuts.
 - **TOOLS** - console commands (available when the console backend is ready).
 - **PLAYERS** - connected player actions.
-- **SESSION** - session tools.
 
 ### Config and customization
 
@@ -94,9 +96,9 @@ Everything lives in one file, `/data/DeadOps/deadops.ini`, created on first
 boot. External edits are picked up without reloading the plugin. Use
 **SAVE CONFIG** in CONFIG to write the menu state back.
 
-- **CONFIG** rows: Font size, Font face, Opacity, Accent hue, Rainbow,
-  Repeat delay, Repeat rate, Analog sticks, Open bind, Field of view,
-  FOV lock, Cbuf RVA, T7 delay and Overlay enabled.
+- **CONFIG** rows: Font size, Font face, Opacity, Repeat delay, Repeat rate,
+  Analog sticks, Open bind, Field of view, FOV lock, Cbuf RVA, T7 delay and
+  Overlay enabled.
 - **CONFIG -> GUI STYLE**: header/subtitle/row/footer/description sizes,
   panel X/Y/width, padding, scroll speed and per-role font sizes.
 - Inline colour tokens work in any menu label: `{RRGGBB}` or `{RRGGBBAA}` in
@@ -112,8 +114,7 @@ In COLORS, **COLOR SLOT** cycles slots with Left/Right. Each slot has
 R/G/B/A slider rows: Left/Right steps by 8, CROSS opens the on-screen keypad
 for an exact 0-255 value. The row swatch and slider update live.
 **SAVE COLORS** writes the palette. Opacity is a draw-time multiplier, so it
-still works after colours are saved. Manually edited slots survive the accent
-rainbow; untouched Header/Slider-fill keep following it.
+still works after colours are saved and edits survive a reload.
 
 ## Building from source
 
@@ -144,7 +145,7 @@ msbuild source\DeadOps.sln /t:Rebuild /p:Configuration=Release /p:Platform=ORBIS
 Verify a build before shipping it:
 
 ```
-python BENCH_TOOLS\scripts\verify_build.py <menu.gsc> <DeadOps.sprx> <Iconic v3> <gsc-tool.exe>
+python BENCH_TOOLS\scripts\verify_build.py <menu.gsc> <DeadOps.sprx> <menu-source-dir> <gsc-tool.exe>
 ```
 
 It must print `VERIFY: PASS` (fixups, canonical field ceiling, ref-count
@@ -180,7 +181,8 @@ Add new prefixes to `detectGameByTitleId()` in `source/core/utilities.cpp`.
 - **T5/T6**: source is compiled in-module; there is no on-console compiler for
   the other titles.
 
-No force-host code is bundled. That integration is maintained separately.
+BO2 force host is built in: **SESSION -> FORCE HOST** applies the verified MP/ZM
+patches and party-dvar overrides, and can be toggled back off.
 
 ## License
 

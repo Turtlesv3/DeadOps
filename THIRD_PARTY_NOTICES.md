@@ -61,8 +61,9 @@ replacement for those headers.
 
 ## ImGuiMMenu inline colour tokens
 
-- **Source:** `C:\Users\HP\Desktop\ImGuiMMenu-main`, ported into
-  `source/core/ui/menu.hpp` (`parseRich` / `plainRich`).
+- **Source:** ImGuiMMenu by sneakyevil (Unlicense). Ported into
+  `source/core/ui/menu.hpp` (`parseRich` / `plainRich`),
+  `source/core/ui/imgm_menu.hpp` and `source/core/ui/imgm/**`.
 - **License:** Unlicense (public domain), as stated in that project's LICENSE.
 
 ## GoldHEN syscall interface
@@ -82,9 +83,9 @@ replacement for those headers.
 - Command IDs and structure layouts follow the console SDK interface. Source
   citations are preserved in the file headers.
 
-## Aera GUI framework (adapted)
+## ImGuiMMenu (adapted)
 
-`source/core/ui/aera_gui.hpp` is an adaptation of the ImGui menu framework from
-RE_GAMES/Aera (`Aera/Aera/src/gui`). Option classes, drawing helpers and the
-element draw composition were ported and adapted for the ORBIS renderer and
-DeadOps config model. Original framework: https://github.com/RE_GAMES/Aera
+`source/core/ui/imgm/` and `source/core/ui/imgm_menu.hpp` are an adaptation of
+the ImGuiMMenu renderer for the ORBIS renderer and DeadOps input model. The
+Aera option classes retained in `source/core/ui/aera_gui.hpp` supply row names,
+actions and value text only; Aera's element draw composition is not used.

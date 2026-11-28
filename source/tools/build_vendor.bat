@@ -2,16 +2,26 @@
 REM Build the vendored static libraries from source so a fresh clone needs no
 REM prebuilt binaries. Requires the ORBIS SDK (SCE_ORBIS_SDK_DIR) and MSBuild.
 setlocal
-set "ROOT=%~dp0.."
+set "ROOT=%~dp0..\.."
 set "MSB=C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe"
 if not exist "%MSB%" set "MSB=msbuild"
 
-for %%P in (liborbisrender liborbisutil minhook) do (
-  echo [vendor] building %%P ...
-  "%MSB%" "%ROOT%\source\vendor\%%P\%%P.vcxproj" /t:Build /p:Configuration=Release /p:Platform=ORBIS /m /v:minimal
-  if errorlevel 1 exit /b 1
-  copy /Y "%ROOT%\source\vendor\%%P\ORBIS_Release\%%P.a" "%ROOT%\source\vendor\lib\%%P.a" >nul
-  if errorlevel 1 exit /b 1
-)
+call :build liborbisrender liborbisrender liborbisrender
+if errorlevel 1 exit /b 1
+call :build liborbisutil liborbisutil liborbisutil
+if errorlevel 1 exit /b 1
+call :build minhook libMinhook libMinhook
+if errorlevel 1 exit /b 1
 echo [vendor] done
+exit /b 0
+
+:build
+set "DIR=%~1"
+set "PROJ=%~2"
+set "OUT=%~3"
+echo [vendor] building %PROJ% ...
+"%MSB%" "%ROOT%\source\vendor\%DIR%\%PROJ%.vcxproj" /t:Build /p:Configuration=Release /p:Platform=ORBIS /m /v:minimal
+if errorlevel 1 exit /b 1
+copy /Y "%ROOT%\source\vendor\%DIR%\ORBIS_Release\%OUT%.a" "%ROOT%\source\vendor\lib\%OUT%.a" >nul
+if errorlevel 1 exit /b 1
 exit /b 0
