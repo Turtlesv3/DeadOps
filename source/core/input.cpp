@@ -390,6 +390,26 @@ static void scanFolder(const char* folder) {
     scanTree(folder, "", 0, false, "");
 }
 
+void menu::postMessage(const char* text) {
+    setMessage("%s", text ? text : "");
+}
+
+int menu::validateAllScripts() {
+    int failed = 0;
+    for (int i = 0; i < g_groupPathCount; ++i) {
+        const char* path = g_groupPaths[i];
+        const char* base = strrchr(path, '/');
+        base = base ? base + 1 : path;
+        char status[256];
+        if (!compileSourceNow(path, base, status, sizeof(status))) {
+            ++failed;
+            menuLog("VALIDATE %s: %s", base, status);
+        }
+    }
+    menuLog("VALIDATE done: %d/%d ok", g_groupPathCount - failed, g_groupPathCount);
+    return failed;
+}
+
 void refresh() {
     // Config reload is owned by the overlay render thread (always running).
     // This function only reads the live settings.
