@@ -18,6 +18,110 @@ declareDetour(DB_FindXAssetHeader)
 // Handler lives in core/main.cpp; the detour trampoline lives in definitions.hpp.
 void* DB_FindXAssetHeader_h(int type, const char* asset, bool errorIfMissing, int waitTime);
 
+// T5 eboot has two GSC error paths. ps4debug found 76 references to the
+// reporter at 0x8763F0 and a tail-jump path through 0x876800 that emits
+// "unknown function". Both are mirrored into log.txt; the game's hidden
+// console is not needed.
+using T5GscError_t = void (*)(int, int, const char*, uint64_t, uint64_t,
+                              uint64_t, uint64_t, uint64_t, uint64_t);
+declareDetour(T5GscError)
+declareDetour(T5GscError2)
+declareDetour(T5Print)
+static T5GscError_t T5GscError_s = nullptr;
+static T5GscError_t T5GscError2_s = nullptr;
+using T5Print_t = void (*)(int, const char*, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t);
+static T5Print_t T5Print_s = nullptr;
+
+static void logGscReport(const char* tag, int client, int line, const char* fmt,
+                         uint64_t a4, uint64_t a5, uint64_t a6,
+                         uint64_t a7, uint64_t a8, uint64_t a9)
+{
+    if (!fmt) return;
+    const uint64_t args[] = { a4, a5, a6, a7, a8, a9 };
+    int argi = 0;
+    char body[512];
+    size_t n = 0;
+    for (const char* p = fmt; *p && n + 1 < sizeof(body); ++p) {
+        if (*p == '%' && p[1]) {
+            ++p;
+            if (*p == '%') {
+                body[n++] = '%';
+            } else if (*p == 's') {
+                const char* s = argi < 6 ? (const char*)args[argi++] : "(null)";
+                n += snprintf(body + n, sizeof(body) - n, "%s", s ? s : "(null)");
+            } else if (*p == 'd' || *p == 'i') {
+                int v = argi < 6 ? (int)args[argi++] : 0;
+                n += snprintf(body + n, sizeof(body) - n, "%d", v);
+            } else if (*p == 'x' || *p == 'X') {
+                unsigned v = argi < 6 ? (unsigned)args[argi++] : 0;
+                n += snprintf(body + n, sizeof(body) - n, "%X", v);
+            } else {
+                body[n++] = '%';
+                body[n++] = *p;
+            }
+        } else {
+            body[n++] = *p;
+        }
+    }
+    body[n] = '\0';
+    // writeLoc drops Warn/Error unless verbose; Info is flushed immediately.
+    DO_INFO(tag, "T5 script error (client=%d line=%d): %s", client, line, body);
+}
+
+static void T5GscError_h(int client, int line, const char* fmt,
+                         uint64_t a4, uint64_t a5, uint64_t a6,
+                         uint64_t a7, uint64_t a8, uint64_t a9)
+{
+    if (T5GscError_s) T5GscError_s(client, line, fmt, a4, a5, a6, a7, a8, a9);
+    logGscReport("gscerr", client, line, fmt, a4, a5, a6, a7, a8, a9);
+}
+
+static void T5GscError2_h(int client, int line, const char* fmt,
+                          uint64_t a4, uint64_t a5, uint64_t a6,
+                          uint64_t a7, uint64_t a8, uint64_t a9)
+{
+    if (T5GscError2_s) T5GscError2_s(client, line, fmt, a4, a5, a6, a7, a8, a9);
+    logGscReport("gscerr2", client, line, fmt, a4, a5, a6, a7, a8, a9);
+}
+
+// 0x704E60 is the shared console printer (ps4debug found 976 call sites).
+// Every script compile error eventually lands here, so this is the final
+// safety net when a specific reporter path is missed.
+static void T5Print_h(int level, const char* fmt,
+                      uint64_t a3, uint64_t a4, uint64_t a5,
+                      uint64_t a6, uint64_t a7, uint64_t a8)
+{
+    if (T5Print_s) T5Print_s(level, fmt, a3, a4, a5, a6, a7, a8);
+    if (!fmt) return;
+    const uint64_t args[] = { a3, a4, a5, a6, a7, a8 };
+    int argi = 0;
+    char body[512];
+    size_t n = 0;
+    for (const char* p = fmt; *p && n + 1 < sizeof(body); ++p) {
+        if (*p == '%' && p[1]) {
+            ++p;
+            if (*p == '%') body[n++] = '%';
+            else if (*p == 's') {
+                const char* s = argi < 6 ? (const char*)args[argi++] : "(null)";
+                n += snprintf(body + n, sizeof(body) - n, "%s", s ? s : "(null)");
+            } else if (*p == 'd' || *p == 'i') {
+                int v = argi < 6 ? (int)args[argi++] : 0;
+                n += snprintf(body + n, sizeof(body) - n, "%d", v);
+            } else if (*p == 'x' || *p == 'X') {
+                unsigned v = argi < 6 ? (unsigned)args[argi++] : 0;
+                n += snprintf(body + n, sizeof(body) - n, "%X", v);
+            } else { body[n++] = '%'; body[n++] = *p; }
+        } else body[n++] = *p;
+    }
+    body[n] = '\0';
+    const bool interesting = strstr(body, "script") || strstr(body, "function") ||
+                             strstr(body, "error") || strstr(body, "Error") ||
+                             strstr(body, "unknown") || strstr(body, "Unknown");
+    if (interesting)
+        DO_INFO("gscprint", "T5 console (lvl=%d): %s", level, body);
+}
+
 void deadops_inject::init()
 {
     // Install DLC entitlement hooks so the game sees the Season Pass as owned.
@@ -55,8 +159,26 @@ void deadops_inject::init()
         if (dbTarget && dbTarget != getBaseAddress() && hasValidOffset(dbTarget))
             createDetour(DB_FindXAssetHeader, dbTarget);
 
-        if (isT5())
+        if (isT5()) {
             t5_checksum::init(getBaseAddress());
+
+            // Verified live in the updated eboot: these globals hold the
+            // logfile and developer_script dvars. Enabling them before the
+            // game's console init makes BO1 write its own compile errors to
+            // a log file, independent of our hooks.
+            auto enableDvar = [](uint64_t global) {
+                uint64_t dvar = *(volatile uint64_t*)global;
+                if (dvar >= 0x10000ull && dvar < 0x800000000000ull)
+                    *(volatile int*)(dvar + 0x28) = 1;
+            };
+            enableDvar(0x2489778ULL); // logfile
+            enableDvar(0x2489700ULL); // developer_script
+
+            // Mirror the game's GSC compile errors into log.txt.
+            createDetour(T5GscError, 0x8763F0ULL);
+            createDetour(T5GscError2, 0x876800ULL);
+            createDetour(T5Print, 0x704E60ULL);
+        }
     }
 
     // SPRX compatibility hooks. Fail-closed when no verified offsets resolve.
@@ -91,5 +213,8 @@ void deadops_inject::detachEarly()
 {
     sprx_compat::shutdown();
     t5_checksum::shutdown();
+    removeDetour(T5GscError);
+    removeDetour(T5GscError2);
+    removeDetour(T5Print);
     removeDetour(DB_FindXAssetHeader);
 }

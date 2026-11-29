@@ -20,11 +20,7 @@ void shutdown();
 // Scan scripts for the current g_game folder and rebuild the menu list.
 void refresh();
 
-// Validation runs automatically, ONE script per render tick, so the pad
-// thread never eats a whole batch. One press starts it; the rest is automatic.
-void startValidation();
-void tickValidation();
-void postMessage(const char* text);
+
 
 // Returns false if the given disk path is in the menu and disabled.
 // Returns true if the path is not tracked or is enabled.

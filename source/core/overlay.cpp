@@ -367,10 +367,6 @@ static void renderCallback(int flipIndex) {
         g_posDirty = g_sizeDirty = true;
     }
 
-    // Validation is spread one script per frame so no single tick compiles
-    // the whole tree (that batch killed the game session).
-    menu::tickValidation();
-
     // Re-assert the six aim dvars once a second; the game can rewrite them
     // on weapon switch. Writes only happen on drift.
     static uint64_t s_weaponAt = 0;

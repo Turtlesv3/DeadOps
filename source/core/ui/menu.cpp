@@ -267,10 +267,6 @@ void buildRme(submenu& menu) {
 
 void buildTools(submenu& menu) {
     menu.add<SubmenuOption>("Remote exec", &g_rme);
-    menu.add<Option>("Validate scripts (auto, log)", "One press; runs one script per tick, errors go to log.txt.", [] {
-        menu::startValidation();
-        menu::postMessage("VALIDATE started - see log.txt");
-    });
     if (!console::available()) {
         menu.add<BreakOption>("TOOLS UNAVAILABLE");
         return;
