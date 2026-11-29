@@ -26,7 +26,8 @@ model and the data shown in rows. There is no second GUI layer.
 
 | File | Owns |
 |---|---|
-| `core/overlay.cpp` | render callback, pad handling, fonts, init/shutdown, lobby panel |
+| `core/overlay.cpp` | render callback, pad handling, init/shutdown, lobby panel |
+| `core/gui_fonts.cpp/.hpp` | font atlas loading, face selection and font name table |
 | `core/gui_config.cpp/.hpp` | config/theme load/save, config option API, shared config state |
 | `core/gui_audio.cpp/.hpp` | menu audio backend and on-screen number editor |
 | `core/game_memory.hpp` | shared GoldHEN read/write/dvar helpers |

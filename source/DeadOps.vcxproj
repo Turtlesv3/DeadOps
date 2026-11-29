@@ -20,6 +20,7 @@
     <ClCompile Include="core\overlay.cpp" />
     <ClCompile Include="core\gui_audio.cpp" />
     <ClCompile Include="core\gui_config.cpp" />
+    <ClCompile Include="core\gui_fonts.cpp" />
     <ClCompile Include="core\utilities.cpp" />
     <ClCompile Include="core\log.cpp" />
     <ClCompile Include="core\ini.cpp" />
@@ -73,6 +74,7 @@
     <ClInclude Include="core\game_memory.hpp" />
     <ClInclude Include="core\gui_audio.hpp" />
     <ClInclude Include="core\gui_config.hpp" />
+    <ClInclude Include="core\gui_fonts.hpp" />
     <ClInclude Include="core\offsets.hpp" />
     <ClInclude Include="core\utilities.hpp" />
     <ClInclude Include="core\log.hpp" />

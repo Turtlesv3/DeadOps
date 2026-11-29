@@ -2,6 +2,7 @@
 
 // Shared state and hooks used by the config/theme implementation.
 #include "overlay.hpp"
+#include "gui_fonts.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -17,11 +18,8 @@ extern int g_lockFovTarget;
 extern std::atomic<uint32_t> g_padBindButtons;
 extern std::atomic<uint8_t> g_padBindTouches;
 extern std::atomic<bool> g_padAllowAnalog;
-extern int g_fontCount;
-extern char g_fontNames[12][64];
 extern bool g_fovFromConfig;
 extern std::mutex g_uiStateLock;
-constexpr int kMaxFonts = 12;
 
 enum {
     CFG_FONT = 0, CFG_FONTFACE, CFG_POSX, CFG_POSY, CFG_WIDTH, CFG_HEIGHT,
