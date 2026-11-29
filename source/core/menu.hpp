@@ -20,9 +20,10 @@ void shutdown();
 // Scan scripts for the current g_game folder and rebuild the menu list.
 void refresh();
 
-// Compile every scanned script with the built-in compiler and write each
-// exact file/line/column error to log.txt. Returns the number of failures.
-int validateAllScripts();
+// Validation runs automatically, ONE script per render tick, so the pad
+// thread never eats a whole batch. One press starts it; the rest is automatic.
+void startValidation();
+void tickValidation();
 void postMessage(const char* text);
 
 // Returns false if the given disk path is in the menu and disabled.

@@ -267,11 +267,9 @@ void buildRme(submenu& menu) {
 
 void buildTools(submenu& menu) {
     menu.add<SubmenuOption>("Remote exec", &g_rme);
-    menu.add<Option>("Validate scripts (log)", "Compile all scripts; exact errors go to log.txt.", [] {
-        int failed = menu::validateAllScripts();
-        char msg[96];
-        snprintf(msg, sizeof(msg), "%s", failed ? "VALIDATE failed - see log.txt" : "VALIDATE all OK");
-        menu::postMessage(msg);
+    menu.add<Option>("Validate scripts (auto, log)", "One press; runs one script per tick, errors go to log.txt.", [] {
+        menu::startValidation();
+        menu::postMessage("VALIDATE started - see log.txt");
     });
     if (!console::available()) {
         menu.add<BreakOption>("TOOLS UNAVAILABLE");

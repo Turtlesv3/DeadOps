@@ -395,20 +395,38 @@ void menu::postMessage(const char* text) {
     menu::setMessage("%s", text ? text : "");
 }
 
-int menu::validateAllScripts() {
-    int failed = 0;
-    for (int i = 0; i < g_groupPathCount; ++i) {
-        const char* path = g_groupPaths[i];
-        const char* base = strrchr(path, '/');
-        base = base ? base + 1 : path;
-        char status[256];
-        if (!compileSourceNow(path, base, status, sizeof(status))) {
-            ++failed;
-            menuLog("VALIDATE %s: %s", base, status);
-        }
+static bool g_validating = false;
+static int g_validateCursor = 0;
+static int g_validateFailed = 0;
+
+void menu::startValidation() {
+    if (g_groupPathCount <= 0) return;
+    g_validateCursor = 0;
+    g_validateFailed = 0;
+    g_validating = true;
+}
+
+void menu::tickValidation() {
+    if (!g_validating) return;
+    if (g_validateCursor >= g_groupPathCount) {
+        g_validating = false;
+        menuLog("VALIDATE done: %d/%d ok", g_groupPathCount - g_validateFailed, g_groupPathCount);
+        char msg[96];
+        snprintf(msg, sizeof(msg), "VALIDATE done: %d failed - see log.txt", g_validateFailed);
+        menu::postMessage(msg);
+        return;
     }
-    menuLog("VALIDATE done: %d/%d ok", g_groupPathCount - failed, g_groupPathCount);
-    return failed;
+    const char* path = g_groupPaths[g_validateCursor];
+    const char* base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    char status[256];
+    if (!compileSourceNow(path, base, status, sizeof(status))) {
+        ++g_validateFailed;
+        menuLog("VALIDATE %s: %s", base, status);
+    } else {
+        menuLog("VALIDATE %s: OK %s", base, status);
+    }
+    ++g_validateCursor;
 }
 
 void refresh() {
