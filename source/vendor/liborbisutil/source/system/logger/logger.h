@@ -4,11 +4,28 @@
 // Depends on: string utilities
 
 #include "../string/string.h"
+#include <array>
 
 namespace liborbisutil
 {
 	namespace logger
 	{
+		namespace detail
+		{
+			// Collapse __FILE__ to its last component at compile time. A runtime
+			// strrchr leaves the builder's absolute source path in the binary.
+			template <size_t N>
+			constexpr std::array<char, N> shortFileName(const char (&path)[N])
+			{
+				std::array<char, N> out{};
+				size_t last = 0;
+				for (size_t i = 0; i + 1 < N; ++i)
+					if (path[i] == '\\' || path[i] == '/') last = i + 1;
+				size_t n = 0;
+				for (size_t i = last; i + 1 < N; ++i) out[n++] = path[i];
+				return out;
+			}
+		}
 		namespace internal
 		{
 			enum level
@@ -103,7 +120,10 @@ namespace liborbisutil
 	}
 }
 
-#define __FILENAME__ (strrchr(__FILE__, '\\') ? strrchr(__FILE__, '\\') + 1 : __FILE__)
+#define __FILENAME__ ([]() -> const char* { \
+	static constexpr auto name = ::liborbisutil::logger::detail::shortFileName(__FILE__); \
+	return name.data(); \
+}())
 
 // Macros to simplify logging calls
 #define LOG_INFO(format, ...) liborbisutil::logger::info(__FILENAME__, __LINE__, format, ##__VA_ARGS__)

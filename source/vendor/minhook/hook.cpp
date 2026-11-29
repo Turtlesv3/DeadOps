@@ -497,7 +497,7 @@ MH_STATUS MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID* ppOriginal) {
 	if (g_hHeap != NULL) {
 		if (IsExecutableAddress(pTarget) && IsExecutableAddress(pDetour)) {
 			UINT pos = FindHookEntry(pTarget);
-			if (pos == INVALID_HOOK_POS) // this check breaks if you hook more than one cvar lol
+			if (pos == INVALID_HOOK_POS) // a missing slot cannot be removed twice
 			{
 				LPVOID pBuffer = AllocateBuffer(pTarget);
 				if (pBuffer != NULL) {

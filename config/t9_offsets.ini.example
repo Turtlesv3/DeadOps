@@ -6,8 +6,8 @@
 #   /data/DeadOps/t9/mp/<menu>.gscc    - Multiplayer
 # Any .gscc in those folders is auto-listed in the in-game menu.
 #
-# TRIGGER: T9 has no overlay renderer (it is disabled because it crashes Cold
-# War), so press T2 (two-finger touch) to inject / unload script #0.
+# TRIGGER: T9 renderer is opt-in; set t9_render=1 in /data/DeadOps/deadops.ini
+# and restart the plugin. Two-finger touch also toggles script injection.
 
 # --- DB_FindXAssetHeader ----------------------------------------------------
 # Relative to game base (0x400000). Default 0x54D840 -> 0x94D840, which is

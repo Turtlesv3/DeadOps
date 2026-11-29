@@ -13,7 +13,7 @@ int render_context::sceGnmSubmitAndFlipCommandBuffers_h(uint32_t count, void* dc
 	if ((flags & InjectDCB) && (flags & StateDestroying) == 0 && user_callback)
 	{
 		// Record our overlay into our DCB — end_frame will NOT submit it separately
-		user_callback(displayBufferIndex);
+		user_callback(displayBufferIndex % get_target_count());
 
 		// Only inject if end_frame() fully completed (dcb_frame_ready guards against
 		// stale DCBs from the previous frame when user_callback returns early during cleanup)
@@ -31,6 +31,9 @@ int render_context::sceGnmSubmitAndFlipCommandBuffers_h(uint32_t count, void* dc
 		                               (uintptr_t)current_lw_context->m_dcb.m_beginptr);
 
 		constexpr uint32_t kMaxDCBs = 16;
+		if (count >= kMaxDCBs) return sceGnmSubmitAndFlipCommandBuffer_d.invoke<int>(
+			count, dcbGpuAddrs, dcbSizesInBytes, ccbGpuAddrs, ccbSizesInBytes,
+			videoOutHandle, displayBufferIndex, flipMode, flipArg);
 		void*    new_dcbs     [kMaxDCBs] = {};
 		uint32_t new_dcb_sizes[kMaxDCBs] = {};
 		void*    new_ccbs     [kMaxDCBs] = {};
@@ -60,7 +63,7 @@ int render_context::sceGnmSubmitAndFlipCommandBuffers_h(uint32_t count, void* dc
 	if (should_render_after_flip && (flags & StateDestroying) == 0)
 	{
 		if (user_callback)
-			user_callback(displayBufferIndex);
+			user_callback(displayBufferIndex % get_target_count());
 	}
 
 	auto res = sceGnmSubmitAndFlipCommandBuffer_d.invoke<int>(count, dcbGpuAddrs, dcbSizesInBytes, ccbGpuAddrs, ccbSizesInBytes, videoOutHandle, displayBufferIndex, flipMode, flipArg);
@@ -68,7 +71,7 @@ int render_context::sceGnmSubmitAndFlipCommandBuffers_h(uint32_t count, void* dc
 	if (!should_render_after_flip && (flags & StateDestroying) == 0)
 	{
 		if (user_callback)
-			user_callback(displayBufferIndex);
+			user_callback(displayBufferIndex % get_target_count());
 	}
 
 	if (render_context::dump_dcb)
@@ -88,7 +91,7 @@ int render_context::sceGnmSubmitAndFlipCommandBuffersForWorkload_h(int workloadI
 
 	if ((flags & InjectDCB) && (flags & StateDestroying) == 0 && user_callback)
 	{
-		user_callback(displayBufferIndex);
+		user_callback(displayBufferIndex % get_target_count());
 
 		if (!dcb_frame_ready)
 		{
@@ -102,6 +105,9 @@ int render_context::sceGnmSubmitAndFlipCommandBuffersForWorkload_h(int workloadI
 		                               (uintptr_t)current_lw_context->m_dcb.m_beginptr);
 
 		constexpr uint32_t kMaxDCBs = 16;
+		if (count >= kMaxDCBs) return sceGnmSubmitAndFlipCommandBufferForWorkload_d.invoke<int>(
+			workloadId, count, dcbGpuAddrs, dcbSizesInBytes, ccbGpuAddrs, ccbSizesInBytes,
+			videoOutHandle, displayBufferIndex, flipMode, flipArg);
 		void*    new_dcbs     [kMaxDCBs] = {};
 		uint32_t new_dcb_sizes[kMaxDCBs] = {};
 		void*    new_ccbs     [kMaxDCBs] = {};
@@ -130,7 +136,7 @@ int render_context::sceGnmSubmitAndFlipCommandBuffersForWorkload_h(int workloadI
 	if (should_render_after_flip && (flags & StateDestroying) == 0)
 	{
 		if (user_callback)
-			user_callback(displayBufferIndex);
+			user_callback(displayBufferIndex % get_target_count());
 	}
 
 	auto res = sceGnmSubmitAndFlipCommandBufferForWorkload_d.invoke<int>(workloadId, count, dcbGpuAddrs, dcbSizesInBytes, ccbGpuAddrs, ccbSizesInBytes, videoOutHandle, displayBufferIndex, flipMode, flipArg);
@@ -138,7 +144,7 @@ int render_context::sceGnmSubmitAndFlipCommandBuffersForWorkload_h(int workloadI
 	if (!should_render_after_flip && (flags & StateDestroying) == 0)
 	{
 		if (user_callback)
-			user_callback(displayBufferIndex);
+			user_callback(displayBufferIndex % get_target_count());
 	}
 
 	if (render_context::dump_dcb)

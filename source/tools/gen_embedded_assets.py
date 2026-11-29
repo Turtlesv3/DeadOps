@@ -1,18 +1,11 @@
 import os
-from PIL import Image
-root=r"C:\Users\HP\Documents\Default Project\DeadOps"
+root=os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 def arr(name,data):
     lines=[]
     for i in range(0,len(data),16):
         lines.append("        "+",".join("0x%02X"%b for b in data[i:i+16])+",")
     return "    inline constexpr unsigned char %s[] = {\n%s\n    };\n"%(name,"\n".join(lines))
-out=["#pragma once\n","// Embedded GUI assets. Generated from assets/, fonts/ and sfx/.\n","namespace embedded {\n"]
-tex={}
-for name in ("arrow","toggle","updown"):
-    im=Image.open(os.path.join(root,"assets",name+".png")).convert("RGBA")
-    tex[name]=im.tobytes()
-    out.append(arr(name+"_pixels",tex[name]))
-    out.append("    inline constexpr int %s_w = %d, %s_h = %d;\n"%(name,im.width,name,im.height))
+out=["#pragma once\n","// Embedded GUI assets. Generated from fonts/ and sfx/.\n","namespace embedded {\n"]
 font=open(os.path.join(root,"fonts","Metrophobic.ttf"),"rb").read()
 out.append(arr("metrophobic_ttf",font))
 wavs={}

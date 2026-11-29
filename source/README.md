@@ -8,13 +8,15 @@ GSC menu tree. Read this before changing anything that runs on the console.
 | Path | Owns |
 |---|---|
 | `core/main.cpp` | module start/stop, game detection, DB hook, script cache, directory bootstrap |
-| `core/menu.cpp` | pad hook, script list, per-path enable state, injection commands |
-| `core/overlay.cpp` | ImGui frame, legacy overlay, config rows, `deadops_ui` bridge |
-| `core/ui/menu.hpp/.cpp` | Aera-style menu framework: option classes, submenu stack, draw composition |
+| `core/input.cpp` | pad hook and input edges |
+| `core/overlay.cpp` | ImGui frame, render hooks, config rows, `deadops_ui` bridge |
+| `core/ui/menu.hpp/.cpp` | option classes, submenu stack, toast/input state |
+| `core/ui/imgm_menu.hpp` | ImGuiMMenu bridge: layout, palette, input pump, callbacks |
+| `core/ui/imgm/` | ported ImGuiMMenu renderer, fonts and item classes |
 | `core/config.cpp/hpp` | the only config source: `/data/DeadOps/deadops.ini` |
 | `core/offsets.hpp` | every hardcoded address/RVA, with game/build provenance |
 | `core/utilities.cpp` | logging, diagnostics, small helpers |
-| `games/t6/console.cpp` | T6 command executor, party/force-start, connected players |
+| `games/t6/console.cpp` | T6 command executor and session commands |
 | `games/t7/t7_spt.cpp` | T7 ScriptParseTree slot injection |
 | `games/t8/t8_xasset.cpp` | T8 XAsset pool injection |
 | `games/t9/t9_xasset.cpp`, `t9_statprobe.cpp` | T9 XAsset pool + optional probe |
@@ -23,19 +25,19 @@ GSC menu tree. Read this before changing anything that runs on the console.
 
 ## Contracts
 
-- **Config:** one file, `deadops.ini`. `config::init()` creates it on first boot;
+- Config: one file, `deadops.ini`. `config::init()` creates it on first boot;
   `config::save()` writes it with checked writes. No legacy mirrors. External
-  edits are picked up through `config::revision()`.
-- **Dispatched menu IDs:** each dispatcher (`dofunction`, `switches`, `values`,
+  edits are picked up through `config::revision()`. Nav/actions are pumped from
+  pad edges into ImGuiMMenu's `Input_t` in `imgm_menu.hpp`.
+- Dispatched menu IDs: each dispatcher (`dofunction`, `switches`, `values`,
   `ScriptFunctions`, `loops`, `V3Loops`) carries a sorted ID map at the top of
   the file. The compiler does not implement `#define`, so IDs stay numeric.
   Add the ID to that map in the same change as the handler.
-- **Handler extraction:** dispatcher cases are one-line dispatches to named
-  `Iconic*` functions defined at the bottom of `dofunction.gsc`. New bodies go
-  in helpers, not in the case chain.
-- **Offsets:** values live only in `core/offsets.hpp`. Version-specific values
+- Handler extraction: dispatcher cases are one-line dispatches to named
+  helpers in this tree. New bodies go in helpers, not in the case chain.
+- Offsets: values live only in `core/offsets.hpp`. Version-specific values
   must be overridden via `deadops.ini`; never add a raw hex literal to logic.
-- **Menu state:** `deadops_ui` is mutated on the render thread. The pad hook
+- Menu state: `deadops_ui` is mutated on the render thread. The pad hook
   only queues atomic input edges; `consumeInput()` applies them under
   `g_uiStateLock` at draw entry. `configOptionAdjustUnlocked()` is for callers
   already holding that lock.
@@ -63,7 +65,7 @@ the build. Post-build signs `DeadOps.prx` into `DeadOps.sprx` and calls
 ## Verify before upload
 
 ```
-python BENCH_TOOLS\scripts\verify_build.py <menu.gsc> <DeadOps.sprx> <Iconic v3> <gsc-tool.exe>
+python BENCH_TOOLS\scripts\verify_build.py <menu.gsc> <DeadOps.sprx> <menu-source-dir> <gsc-tool.exe>
 ```
 Checks fixup count, canonical field ceiling, refCount saturation, map-specific
 imports, placeholders, and source hygiene. Must print `VERIFY: PASS`.

@@ -14,9 +14,7 @@
 # The configured slot is tried first and is trusted without the name check.
 # Restart the game after changing it.
 
-# Open the in-game menu combos:
-#   L1 + LEFT/RIGHT = select, L1 + R3 = inject, L1 + SQUARE = unload
-#   L1 + TRIANGLE = slot status, L1 + OPTIONS = toggle input
+# In-game menu: D-pad navigate, CROSS select, CIRCLE back, L1+TRIANGLE open.
 
 name=Main Menu
 file.data=/data/DeadOps/t7/menu_main.gscc
