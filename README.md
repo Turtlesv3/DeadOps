@@ -6,6 +6,8 @@ from Black Ops through Black Ops 6, with an in-game menu and overlay.
 T5/T6 accept plain `.gsc` source; DeadOps compiles it in-module. Every other
 title needs an already-compiled `.gsc`/`.gscc`/serialized ScriptFile blob.
 
+Read [ARCHITECTURE.md](ARCHITECTURE.md) for the row-to-renderer data flow.
+
 ## Quick start
 
 1. Copy `DeadOps.sprx` to `/data/DeadOps/DeadOps.sprx` on the console.
