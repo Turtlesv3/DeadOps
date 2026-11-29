@@ -8,7 +8,7 @@ GSC menu tree. Read this before changing anything that runs on the console.
 | Path | Owns |
 |---|---|
 | `core/main.cpp` | module start/stop, game detection, DB hook, script cache, directory bootstrap |
-| `core/menu.cpp` | pad hook, script list, per-path enable state, injection commands |
+| `core/input.cpp` | pad hook and input edges |
 | `core/overlay.cpp` | ImGui frame, render hooks, config rows, `deadops_ui` bridge |
 | `core/ui/menu.hpp/.cpp` | option classes, submenu stack, toast/input state |
 | `core/ui/imgm_menu.hpp` | ImGuiMMenu bridge: layout, palette, input pump, callbacks |
