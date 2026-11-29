@@ -1,0 +1,70 @@
+# Visual Studio / IDE
+.vs/
+*.sdf
+*.suo
+*.user
+*.VC.db
+*.opendb
+ipch/
+
+# Build outputs
+ORBIS_Debug/
+ORBIS_Release/
+*.o
+*.obj
+*.prx
+*.prx.down
+*.sprx
+*.elf
+*.a
+# Prebuilt libraries the project links against are required for a fresh clone.
+!source/vendor/lib/*.a
+# Rebuildable from vendored projects - build with tools/build_vendor.bat
+source/vendor/lib/liborbisrender.a
+source/vendor/lib/liborbisutil.a
+source/vendor/lib/libMinhook.a
+*.tlog
+*.lastbuildstate
+*.FileListAbsolute.txt
+*.sb
+*.i64
+*.db
+*.bak
+*.old
+*.tmp
+*~
+*- Copy*
+
+# Python / compiler intermediates
+__pycache__/
+*.pyc
+obj/
+*.log
+
+# Runtime artifacts
+log.txt
+diag.txt
+debug.txt
+
+# Local-only: console backups and working notes
+backups/
+docs/
+source/tools/upload_local.conf
+
+# OS cruft
+Thumbs.db
+.DS_Store
+
+# Stray toolchain and RE artifacts outside build folders
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.asm
+*.idb
+*.dmp
+*.dump
+
+# Generated headers (prebuild only)
+source/core/embedded_assets.hpp
+source/core/build_info.hpp

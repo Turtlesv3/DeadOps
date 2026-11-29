@@ -1,0 +1,17 @@
+# IDE
+/.vs
+*.sdf
+*.suo
+*.user
+
+# Build outputs
+/ORBIS_Debug
+/ORBIS_Release
+*.o
+*.prx
+*.sprx
+*.prx.down
+*.elf
+
+# Runtime
+log.txt
