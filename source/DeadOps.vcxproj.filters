@@ -60,7 +60,7 @@
     <ClInclude Include="core\headers.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\menu.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\ui\menu.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\ui\aera_gui.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\ui\options.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\overlay.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\utilities.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\ini.h"><Filter>core</Filter></ClInclude>
@@ -125,5 +125,7 @@
     <ClInclude Include="core\inject.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\forcehost.hpp"><Filter>core</Filter></ClInclude>
     <ClCompile Include="core\ui\menu.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\session_info.cpp"><Filter>core</Filter></ClCompile>
+    <ClInclude Include="core\session_info.hpp"><Filter>core</Filter></ClInclude>
   </ItemGroup>
 </Project>

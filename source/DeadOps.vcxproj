@@ -26,6 +26,9 @@
     <ClCompile Include="core\sprx_compat.cpp" />
     <ClCompile Include="core\gsc_scan.cpp" />
     <ClCompile Include="core\inject.cpp" />
+    <ClCompile Include="core\session_info.cpp" />
+    <ClCompile Include="core\weapon.cpp" />
+    <ClCompile Include="core\lobby.cpp" />
     <ClCompile Include="core\forcehost.cpp" />
     <!-- Detour engine (game-agnostic) -->
     <ClCompile Include="detour\detour.cpp" />
@@ -63,7 +66,7 @@
     <ClInclude Include="core\headers.hpp" />
     <ClInclude Include="core\menu.hpp" />
     <ClInclude Include="core\ui\menu.hpp" />
-    <ClInclude Include="core\ui\aera_gui.hpp" />
+    <ClInclude Include="core\ui\options.hpp" />
     <ClInclude Include="core\overlay.hpp" />
     <ClInclude Include="core\offsets.hpp" />
     <ClInclude Include="core\utilities.hpp" />
@@ -76,6 +79,9 @@
     <ClInclude Include="core\sprx_compat.hpp" />
     <ClInclude Include="core\gsc_scan.hpp" />
     <ClInclude Include="core\inject.hpp" />
+    <ClInclude Include="core\session_info.hpp" />
+    <ClInclude Include="core\weapon.hpp" />
+    <ClInclude Include="core\lobby.hpp" />
     <ClInclude Include="core\forcehost.hpp" />
     <ClInclude Include="core\embedded_assets.hpp" />
     <!-- Detour engine -->

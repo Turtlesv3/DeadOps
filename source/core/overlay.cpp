@@ -2,7 +2,7 @@
 #include "offsets.hpp"
 #include "menu.hpp"
 #include "ui/menu.hpp"
-#include "ui/aera_gui.hpp"
+#include "ui/options.hpp"
 #include "ui/imgm_menu.hpp"
 #include "utilities.hpp"
 #include "fov.hpp"
@@ -10,6 +10,10 @@
 #include "iw7_spt.h"
 #include "config.hpp"
 #include "embedded_assets.hpp"
+#include "session_info.hpp"
+#include "forcehost.hpp"
+#include "weapon.hpp"
+#include "lobby.hpp"
 
 // liborbisrender public API (pulls in ImGui + liborbisutil headers).
 #include <liborbisrender.h>
@@ -46,9 +50,9 @@ namespace overlay {
 static std::atomic<bool> g_active{false};
 static std::atomic<bool> g_wantVisible{true};
 
-// ---- Aera compat backends: real textures + real UI sounds -----------------
-static liborbisutil::audio::player g_aeraAudio;
-static std::atomic<bool> g_aeraAudioReady{false};
+// ---- Menu audio backend: real UI sounds -----------------------------------
+static liborbisutil::audio::player g_menuAudio;
+static std::atomic<bool> g_menuAudioReady{false};
 static std::shared_ptr<liborbisutil::audio::track> g_sfxSelect;
 static std::shared_ptr<liborbisutil::audio::track> g_sfxBack;
 static std::shared_ptr<liborbisutil::audio::track> g_sfxNav;
@@ -57,7 +61,7 @@ static std::shared_ptr<liborbisutil::audio::track> g_sfxOpen;
 static std::shared_ptr<liborbisutil::audio::track> g_sfxClose;
 
 // Native PS4 on-screen keyboard for editable number rows.
-static bool aeraNumberEdit(float& value, float min, float max) {
+static bool menuNumberEdit(float& value, float min, float max) {
     static wchar_t buffer[64];
     swprintf(buffer, 64, L"%.2f", value);
     if (sceSysmoduleLoadModule(SCE_SYSMODULE_IME_DIALOG) < 0 &&
@@ -99,8 +103,8 @@ static bool aeraNumberEdit(float& value, float min, float max) {
     return false;
 }
 
-static void aeraSound(const deadops_ui::aera::soundData& s) {
-    if (!g_aeraAudioReady) return;
+static void menuSound(const deadops_ui::soundData& s) {
+    if (!g_menuAudioReady) return;
     std::shared_ptr<liborbisutil::audio::track> chosen;
     if (s.m_id == "OPEN") chosen = g_sfxOpen;
     else if (s.m_id == "CLOSE") chosen = g_sfxClose;
@@ -147,18 +151,18 @@ static void installEmbeddedSfx() {
     }
 }
 
-static void initAeraAssets() {
+static void initMenuAudio() {
     deadops_ui::sprite arrow; arrow.id = "arrow";
     deadops_ui::sprite toggle; toggle.id = "toggle";
     deadops_ui::sprite updown; updown.id = "updown";
-    deadops_ui::aera::g_soundSink = aeraSound;
-    deadops_ui::g_numberEditHook = aeraNumberEdit;
+    deadops_ui::g_soundSink = menuSound;
+    deadops_ui::g_numberEditHook = menuNumberEdit;
 
-    g_aeraAudioReady = g_aeraAudio.initialize(liborbisutil::audio::player::main_only);
-    if (!g_aeraAudioReady) { OVL_WARN("aera audio unavailable - menu sfx disabled"); return; }
+    g_menuAudioReady = g_menuAudio.initialize(liborbisutil::audio::player::main_only);
+    if (!g_menuAudioReady) { OVL_WARN("menu audio unavailable - menu sfx disabled"); return; }
     auto load = [&](const char* path) {
         auto tr = std::make_shared<liborbisutil::audio::track>();
-        if (tr->load(path)) { tr->set_volume(0.25f); tr->set_loop(false); g_aeraAudio.add_track(tr); }
+        if (tr->load(path)) { tr->set_volume(0.25f); tr->set_loop(false); g_menuAudio.add_track(tr); }
         else { OVL_WARN("sfx load FAILED: %s", path); tr.reset(); }
         return tr;
     };
@@ -168,15 +172,15 @@ static void initAeraAssets() {
     g_sfxUpDown = load("/data/DeadOps/sfx/updown.wav");
     g_sfxOpen   = load("/data/DeadOps/sfx/open.wav");
     g_sfxClose  = load("/data/DeadOps/sfx/close.wav");
-    OVL_LOG("aera assets ready");
+    OVL_LOG("menu audio ready");
 }
 
-static void shutdownAeraAssets() {
-    deadops_ui::aera::g_soundSink = nullptr;
+static void shutdownMenuAudio() {
+    deadops_ui::g_soundSink = nullptr;
     deadops_ui::g_numberEditHook = nullptr;
     g_sfxSelect.reset(); g_sfxBack.reset(); g_sfxNav.reset(); g_sfxUpDown.reset();
     g_sfxOpen.reset(); g_sfxClose.reset();
-    if (g_aeraAudioReady) { g_aeraAudio.shutdown(); g_aeraAudioReady = false; }
+    if (g_menuAudioReady) { g_menuAudio.shutdown(); g_menuAudioReady = false; }
 }
 
 static void closeFromUiUnlocked();
@@ -229,7 +233,7 @@ static int touchCount(const char* tok) {
 static OpenBind parseOpenBind(const char* s) {
     OpenBind b; b.buttons = 0x400 | 0x1000; b.touches = 0; // default L1+TRIANGLE
     if (!s || !s[0]) return b;
-    if (!strncmp(s, "0x", 2)) {
+    if (!strncasecmp(s, "0x", 2)) {
         b.buttons = (uint32_t)strtoul(s, nullptr, 16);
         b.touches = 0;
         return b;
@@ -439,19 +443,18 @@ enum {
     CFG_FONT = 0, CFG_FONTFACE, CFG_POSX, CFG_POSY, CFG_WIDTH, CFG_HEIGHT,
     CFG_OPACITY, CFG_REPEAT_DELAY, CFG_REPEAT_RATE,
     CFG_FOV, CFG_FOVLOCK, CFG_ANALOG, CFG_MODERNMENU, CFG_CBUFRVA, CFG_T7DELAY,
-    CFG_OPENBIND, CFG_ENABLED, CFG_RESET,
+    CFG_OPENBIND, CFG_ENABLED, CFG_INFOOVERLAY, CFG_RESET,
     CFG_GUI_HEADER, CFG_GUI_OPTION, CFG_GUI_PADDING, CFG_GUI_SCROLL,
     CFG_GUI_FONTBODY, CFG_GUI_WIDTH, CFG_COUNT
 };
 
 int configOptionCount() { return CFG_COUNT; }
-int configResetIndex() { return CFG_RESET; }
 
 void configOptionName(int i, char* out, int cap) {
     static const char* names[CFG_COUNT] = {
         "Font size", "Font face", "Window X", "Window Y", "Width", "Height",
         "Opacity", "Repeat delay", "Repeat rate",
-        "Field of view", "FOV lock", "Analog sticks", "Modern menu", "Cbuf RVA", "T7 delay (ms)", "Open bind", "Overlay enabled", "Reset to defaults",
+        "Field of view", "FOV lock", "Analog sticks", "Modern menu", "Cbuf RVA", "T7 delay (ms)", "Open bind", "Overlay enabled", "Info overlay", "Reset to defaults",
         "GUI header", "GUI row height", "GUI padding", "GUI scroll",
         "GUI body font", "GUI width"
     };
@@ -488,6 +491,7 @@ void configOptionValue(int i, char* out, int cap) {
         case CFG_T7DELAY: snprintf(out, cap, "%d", g_cfg.t7DelayMs); break;
         case CFG_OPENBIND: bindToString(g_cfg.openBind, out, cap); break;
         case CFG_ENABLED: snprintf(out, cap, "%s", g_cfg.enabled ? "ON" : "OFF"); break;
+case CFG_INFOOVERLAY: snprintf(out, cap, "%s", g_cfg.infoOverlay ? "ON" : "OFF"); break;
         case CFG_RESET:   snprintf(out, cap, "(CROSS)"); break;
         case CFG_GUI_HEADER:   snprintf(out, cap, "%.3f", deadops_ui::g_guiStyle.headerSize); break;
         case CFG_GUI_OPTION:   snprintf(out, cap, "%.3f", deadops_ui::g_guiStyle.optionSize); break;
@@ -668,6 +672,9 @@ void configOptionAdjustUnlocked(int i, int d) {
             publishPadConfig();
             break;
         }
+        case CFG_INFOOVERLAY:
+            g_cfg.infoOverlay = !g_cfg.infoOverlay;
+            break;
         case CFG_ENABLED:
             g_cfg.enabled = !g_cfg.enabled;
             g_wantVisible = g_cfg.enabled;
@@ -750,6 +757,26 @@ void bindToString(const OpenBind& b, char* out, int cap) {
     bindToStringImpl(b, out, cap);
 }
 
+bool* configOptionTogglePtr(int i) {
+    switch (i) {
+        case CFG_FOVLOCK:     return &g_cfg.fovLock;
+        case CFG_ENABLED:     return &g_cfg.enabled;
+        case CFG_INFOOVERLAY: return &g_cfg.infoOverlay;
+        default:              return nullptr;
+    }
+}
+
+void configOptionToggleSet(int i, bool on) {
+    const char* key = nullptr;
+    switch (i) {
+        case CFG_FOVLOCK:     key = "fov_lock"; break;
+        case CFG_ENABLED:     key = "enabled"; break;
+        case CFG_INFOOVERLAY: key = "info_overlay"; break;
+        default: return;
+    }
+    config::set("overlay", key, on ? "1" : "0");
+}
+
 void configOptionAdjust(int i, int d) {
     std::lock_guard<std::mutex> lock(g_uiStateLock);
     configOptionAdjustUnlocked(i, d);
@@ -766,6 +793,7 @@ bool saveConfig() {
     } while (0)
 
     SETOV("enabled", "%d", g_cfg.enabled ? 1 : 0);
+    SETOV("info_overlay", "%d", g_cfg.infoOverlay ? 1 : 0);
     SETOV("pos_x", "%.0f", g_cfg.posX);
     SETOV("pos_y", "%.0f", g_cfg.posY);
     SETOV("width", "%.0f", g_cfg.width);
@@ -802,15 +830,13 @@ bool saveConfig() {
     snprintf(v, sizeof(v), "%.2f", s.fontTitle); config::set("gui", "font_title", v);
     snprintf(v, sizeof(v), "%.2f", s.fontBreak); config::set("gui", "font_break", v);
     snprintf(v, sizeof(v), "%.2f", s.fontDescription); config::set("gui", "font_description", v);
-    snprintf(v, sizeof(v), "%d", (int)s.faceBody); config::set("gui", "face_body", v);
-    snprintf(v, sizeof(v), "%d", (int)s.faceTitle); config::set("gui", "face_title", v);
-    snprintf(v, sizeof(v), "%d", (int)s.faceBreak); config::set("gui", "face_break", v);
-    snprintf(v, sizeof(v), "%d", (int)s.faceDescription); config::set("gui", "face_description", v);
     config::set("gui", "arrow", s.arrow);
     config::set("gui", "toggle", s.toggle);
     config::set("gui", "updown", s.updown);
     saveGuiPalette();
-    config::set("general", "dump_gsc", g_dumpGsc ? "1" : "0");
+    // Preserve an external edit; g_dumpGsc is an init-time snapshot.
+    config::set("general", "dump_gsc",
+                config::boolean("general", "dump_gsc", g_dumpGsc) ? "1" : "0");
     // probe flags live in their own section and are preserved verbatim.
 
 #undef SETOV
@@ -837,15 +863,15 @@ void handlePadInput(uint32_t buttons, uint32_t prev, int touchNum) {
         const bool rightEdge = pressed(prev, buttons, RIGHT);
         const bool crossEdge = pressed(prev, buttons, CROSS);
         const bool circleEdge= pressed(prev, buttons, CIRCLE);
-        using namespace deadops_ui::aera;
+        using namespace deadops_ui;
         static soundData sSelect{true, "SELECT"};
         static soundData sBack{true, "BACK"};
-        if (crossEdge) drawing::sounds::queue(sSelect);
-        if (circleEdge) drawing::sounds::queue(sBack);
-        if (leftEdge) drawing::sounds::queue(deadops_ui::aera::g_left);
-        else if (rightEdge) drawing::sounds::queue(deadops_ui::aera::g_right);
-        else if (upEdge) drawing::sounds::queue(deadops_ui::aera::g_up);
-        else if (downEdge) drawing::sounds::queue(deadops_ui::aera::g_down);
+        if (crossEdge) sounds::queue(sSelect);
+        if (circleEdge) sounds::queue(sBack);
+        if (leftEdge) sounds::queue(deadops_ui::g_left);
+        else if (rightEdge) sounds::queue(deadops_ui::g_right);
+        else if (upEdge) sounds::queue(deadops_ui::g_up);
+        else if (downEdge) sounds::queue(deadops_ui::g_down);
         deadops_ui::queueInput(
             upEdge, downEdge, leftEdge, rightEdge, crossEdge, circleEdge,
             (buttons & UP) != 0, (buttons & DOWN) != 0,
@@ -872,6 +898,7 @@ OverlayConfig overlayDefaultConfig() {
     c.t9Render = false;    // off by default; opt in with t9_render=1 (verified working)
     c.allowAnalog = true;  // pass analog sticks through to the game while the menu is open
     c.modernMenu = false;
+    c.infoOverlay = false;
     // Cbuf RVA is T6-only; off on other games (console::init is T6-gated anyway).
     c.cbufRva = (g_game && g_game->id == T6_ZM) ? offsets::T6_CBUF_ADDTEXT_RVA : 0;
     c.openBind.buttons = 0x400 | 0x1000; c.openBind.touches = 0; // L1 + TRIANGLE
@@ -933,10 +960,6 @@ static void loadGuiStyle() {
     s.fontTitle          = std::clamp(config::real ("gui", "font_title",          s.fontTitle),          0.10f, 3.0f);
     s.fontBreak          = std::clamp(config::real ("gui", "font_break",          s.fontBreak),          0.10f, 2.0f);
     s.fontDescription    = std::clamp(config::real ("gui", "font_description",    s.fontDescription),    0.10f, 2.0f);
-    s.faceBody           = std::clamp((int)config::integer("gui", "face_body",        (int)s.faceBody),           0, 11);
-    s.faceTitle          = std::clamp((int)config::integer("gui", "face_title",       (int)s.faceTitle),          0, 11);
-    s.faceBreak          = std::clamp((int)config::integer("gui", "face_break",       (int)s.faceBreak),          0, 11);
-    s.faceDescription    = std::clamp((int)config::integer("gui", "face_description", (int)s.faceDescription),    0, 11);
     snprintf(s.arrow,  sizeof(s.arrow),  "%s", config::str("gui", "arrow",  s.arrow));
     snprintf(s.toggle, sizeof(s.toggle), "%s", config::str("gui", "toggle", s.toggle));
     snprintf(s.updown, sizeof(s.updown), "%s", config::str("gui", "updown", s.updown));
@@ -957,6 +980,7 @@ OverlayConfig overlayLoadConfig() {
     };
 
     c.enabled      = config::boolean("overlay", "enabled", c.enabled);
+    c.infoOverlay  = config::boolean("overlay", "info_overlay", c.infoOverlay);
     c.posX         = cf((float)config::real("overlay", "pos_x", c.posX), 0.0f, 1800.0f);
     c.posY         = cf((float)config::real("overlay", "pos_y", c.posY), 0.0f, 900.0f);
     c.width        = cf((float)config::real("overlay", "width", c.width), 420.0f, 1600.0f);
@@ -977,7 +1001,7 @@ OverlayConfig overlayLoadConfig() {
     c.t9DelayMs   = ci(config::integer("overlay", "t9_delay_ms", c.t9DelayMs), 0, 60000);
     c.t9Render    = config::boolean("overlay", "t9_render", c.t9Render);
     c.allowAnalog = config::boolean("overlay", "allow_analog", c.allowAnalog);
-    c.modernMenu = true; // single GUI: the Aera modern layout is the only menu
+    c.modernMenu = true; // single GUI: ImGuiMMenu is the only layout
 
     const uint64_t cbufSetting = config::hex("overlay", "cbuf_rva", 0);
     if (config::str("overlay", "cbuf_rva", nullptr)) {
@@ -1054,7 +1078,7 @@ static void renderCallback(int flipIndex) {
     }
     // The fov::enforce() below is T6-only and a no-op on IW7.
     fov::enforce();
-    // Force-start maintenance runs from the pad hook (single call site), so
+    // Session maintenance runs from the pad hook (single call site), so
     // the overlay render thread does not race it.
 
     // Single owner for deadops.ini hot reload. The menu only reads live settings.
@@ -1073,6 +1097,48 @@ static void renderCallback(int flipIndex) {
         deadops_ui::g_repeatInterval = g_cfg.repeatRateMs / 1000.0f;
         publishPadConfig();
         g_posDirty = g_sizeDirty = true;
+    }
+
+    // Re-assert the six aim dvars once a second; the game can rewrite them
+    // on weapon switch. Writes only happen on drift.
+    static uint64_t s_weaponAt = 0;
+    if (nowUs >= s_weaponAt) {
+        weapon::enforce();
+        lobby::enforce();
+        s_weaponAt = nowUs + 1000000;
+    }
+
+    // Persistent lobby info panel. Values are cached once a second; no memory
+    // scan runs inside the render loop.
+    if (g_cfg.infoOverlay) {
+        // Loading a ZM map tears down and rebuilds most of the session state.
+        // Do no dvar scanning or panel drawing until well after the first
+        // rendered frame, and never on a single-player target.
+        static uint64_t s_infoReadyAt = 0;
+        if (!s_infoReadyAt) s_infoReadyAt = nowUs + 3000000; // 3 s settle
+        const bool netTitle = g_game &&
+            (g_game->id == T6_ZM || g_game->id == T6_MP || isIw7());
+        if (nowUs >= s_infoReadyAt && netTitle) {
+        static uint64_t s_infoAt = 0;
+        if (nowUs >= s_infoAt) {
+            session::refresh();
+            s_infoAt = nowUs + 1000000;
+        }
+        const session::Info& si = session::get();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_FirstUseEver);
+        ImGui::Begin("LOBBY INFO", nullptr,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
+        ImGui::TextColored(ImVec4(0.90f, 0.70f, 0.20f, 1.0f), "LOBBY INFO");
+        ImGui::Separator();
+        ImGui::Text("HOST   : %s", si.valid ? si.host : "n/a");
+        ImGui::Text("MAP    : %s", si.valid ? si.map : "n/a");
+        ImGui::Text("MODE   : %s", si.valid ? si.mode : "n/a");
+        ImGui::Text("PLAYERS: %d", si.players);
+        ImGui::Text("GAME   : %s", g_game ? g_game->label : "n/a");
+        ImGui::Text("BASE   : 0x%llX", (unsigned long long)si.base);
+        ImGui::Text("FH     : %s", forcehost::status());
+        ImGui::End();
+        }
     }
 
     // State is consumed even while hidden: close requests post req=2 and
@@ -1210,7 +1276,7 @@ static void* init_thread(void*) {
         return nullptr;
     }
 
-    initAeraAssets();
+    initMenuAudio();
     g_initialized = true;
     g_active = true;
     return nullptr;
@@ -1254,7 +1320,7 @@ void shutdown() {
         g_initThreadStarted = false;
     }
     if (g_initialized.exchange(false)) {
-        shutdownAeraAssets();
+        shutdownMenuAudio();
         render_context::release();
         MH_Uninitialize();
     }
@@ -1278,8 +1344,8 @@ void toggle() {
     if (!g_active.load()) return;
     const bool want = !g_wantVisible.load();
     deadops_ui::setOpen(want);
-    deadops_ui::aera::drawing::sounds::queue(want ? deadops_ui::aera::g_openSound
-                                                 : deadops_ui::aera::g_close);
+    deadops_ui::sounds::queue(want ? deadops_ui::g_openSound
+                                                 : deadops_ui::g_close);
     g_wantVisible = want;
     {
         std::lock_guard<std::mutex> lock(g_uiStateLock);
@@ -1314,7 +1380,7 @@ OpenBind getOpenBind() {
     OpenBind b;
     b.buttons = g_padBindButtons.load(std::memory_order_acquire);
     b.touches = g_padBindTouches.load(std::memory_order_acquire);
-    if (!b.buttons && !b.touches) { b.buttons = 0x400; b.touches = 0; }
+    if (!b.buttons && !b.touches) { b.buttons = 0x400 | 0x1000; b.touches = 0; }
     return b;
 }
 

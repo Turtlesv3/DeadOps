@@ -87,5 +87,5 @@ replacement for those headers.
 
 `source/core/ui/imgm/` and `source/core/ui/imgm_menu.hpp` are an adaptation of
 the ImGuiMMenu renderer for the ORBIS renderer and DeadOps input model. The
-Aera option classes retained in `source/core/ui/aera_gui.hpp` supply row names,
-actions and value text only; Aera's element draw composition is not used.
+Option classes in `source/core/ui/options.hpp` supply row names,
+actions and value text only

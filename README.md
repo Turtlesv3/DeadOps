@@ -8,14 +8,14 @@ title needs an already-compiled `.gsc`/`.gscc`/serialized ScriptFile blob.
 
 ## Quick start
 
-1. Copy `DeadOps.sprx` to **`/data/DeadOps/DeadOps.sprx`** on the console.
+1. Copy `DeadOps.sprx` to `/data/DeadOps/DeadOps.sprx` on the console.
    That is the canonical location. A copy in `/data/GoldHEN/plugins/` also works,
    but keep the path in `plugins.ini` pointing at whichever copy you use.
    For a fresh install, copy `config/deadops.ini.example` to
    `/data/DeadOps/deadops.ini` — that is the shipped default config (panel
    layout, colours, binds and all title-specific delays).
-2. In GoldHEN, enable **Plugin Settings -> Enable Plugins Loader**.
-3. Edit **`/data/GoldHEN/plugins.ini`** and add DeadOps under `[default]` (every
+2. In GoldHEN, enable Plugin Settings -> Enable Plugins Loader.
+3. Edit `/data/GoldHEN/plugins.ini` and add DeadOps under `[default]` (every
    title) or under your game's title-ID section:
 
    ```ini
@@ -79,41 +79,42 @@ from `/data/DeadOps/deadops.ini`.
 | CROSS / Enter | Select, toggle, or open the numeric keypad on sliders |
 | CIRCLE | Back one level; at the root, close the menu |
 
-Default open bind is **L1 + TRIANGLE**. Change it in CONFIG -> Open bind.
+Default open bind is L1 + TRIANGLE. Change it in Config -> Open bind.
 Toasts animate even with the menu closed and move to a clear corner when the
 panel would cover them.
 
 Root submenus:
 
-- **SCRIPTS** - one toggle per discovered script; toggling injects or unloads it.
-- **CONFIG** - appearance, input, game and overlay rows, plus STYLE shortcuts.
-- **TOOLS** - console commands (available when the console backend is ready).
-- **PLAYERS** - connected player actions.
+- Scripts - one toggle per discovered script; toggling injects or unloads it.
+- Session - force host, aim and map/lobby controls.
+- Tools - Remote exec and console commands (available when the console backend is ready).
+- Config - appearance, input, game and overlay rows, plus Customize shortcuts.
 
 ### Config and customization
 
 Everything lives in one file, `/data/DeadOps/deadops.ini`, created on first
-boot. External edits are picked up without reloading the plugin. Use
-**SAVE CONFIG** in CONFIG to write the menu state back.
+boot with the defaults filled in. Overlay and GUI edits are picked up live.
+Startup-only keys (`general`, `probe`, `sprx`, `overlay.info_ip`) need a plugin
+restart. Use Save config in Config to write the menu state back.
 
-- **CONFIG** rows: Font size, Font face, Opacity, Repeat delay, Repeat rate,
-  Analog sticks, Open bind, Field of view, FOV lock, Cbuf RVA, T7 delay and
-  Overlay enabled.
-- **CONFIG -> GUI STYLE**: header/subtitle/row/footer/description sizes,
-  panel X/Y/width, padding, scroll speed and per-role font sizes.
+- Config rows: Field of view, FOV lock, T7 delay, Open bind, Overlay enabled
+  and Info overlay. Font size, font face and opacity live under Customize.
+- Config -> Customize: header/subtitle/row/footer/description sizes,
+  panel X/Y/width, padding, scroll speed, opacity and font face/size.
+  The base has three font faces; break and description text use the body face.
 - Inline colour tokens work in any menu label: `{RRGGBB}` or `{RRGGBBAA}` in
   a script name, toast or menu row switches that segment to that colour, e.g.
   `Boss {FF0000}alive{FFFFFF}`.
-- **CONFIG -> COLORS**: 22 editable slots - header, header text, subtitle,
+- Config -> Colors: 22 editable slots - header, header text, subtitle,
   subtitle text, counter, row, row text, selected text,
   break text, footer, footer text, description, description text,
   slider track/fill, toggle on/off, toast background/text, selection highlight,
   chevron and tooltip.
 
-In COLORS, **COLOR SLOT** cycles slots with Left/Right. Each slot has
+In Colors, Color slot cycles slots with Left/Right. Each slot has
 R/G/B/A slider rows: Left/Right steps by 8, CROSS opens the on-screen keypad
 for an exact 0-255 value. The row swatch and slider update live.
-**SAVE COLORS** writes the palette. Opacity is a draw-time multiplier, so it
+Save colors writes the palette. Opacity is a draw-time multiplier, so it
 still works after colours are saved and edits survive a reload.
 
 ## Building from source
@@ -168,20 +169,20 @@ Add new prefixes to `detectGameByTitleId()` in `source/core/utilities.cpp`.
 
 ## Game-specific notes
 
-- **T7 / BO3**: single ScriptParseTree slot written with GoldHEN `proc_rw`.
+- T7 / BO3: single ScriptParseTree slot written with GoldHEN `proc_rw`.
   Slot address is build-specific; override `slot=0x<absolute>` in
   `/data/DeadOps/t7/inject.conf`. Only precompiled scripts are supported.
   Wait until the game is fully loaded before injecting.
-- **T8 / BO4**: ScriptParseTree XAsset pool, matched by 64-bit name hash.
+- T8 / BO4: ScriptParseTree XAsset pool, matched by 64-bit name hash.
   Configure `pool_offset` and script entries in `/data/DeadOps/t8/t8_offsets.ini`.
   Offsets are version-specific.
-- **T9 / Cold War**: XAsset pool + FNV-1a 63-bit hash, using
+- T9 / Cold War: XAsset pool + FNV-1a 63-bit hash, using
   `/data/DeadOps/t9/t9_offsets.ini`. Drop `.gscc` files in the mode folder to
   auto-list them. Offsets and hashes are version-specific.
-- **T5/T6**: source is compiled in-module; there is no on-console compiler for
+- T5/T6: source is compiled in-module; there is no on-console compiler for
   the other titles.
 
-BO2 force host is built in: **SESSION -> FORCE HOST** applies the verified MP/ZM
+BO2 force host is built in: Session -> Force host applies the verified MP/ZM
 patches and party-dvar overrides, and can be toggled back off.
 
 ## License

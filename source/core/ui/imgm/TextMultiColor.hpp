@@ -57,34 +57,36 @@ public:
 		m_Strings.clear();
 		m_Colors.clear();
 
-		const char* szColorFormatParse = "%02x%02x%02x";
-		int iColor[3] = { 255, 255, 255 };
+		int c[4] = { 255, 255, 255, 255 };
+		const auto hex = [](char ch) {
+			return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+		};
+		const auto tokenLen = [&](const std::string& s, size_t pos) -> size_t {
+			size_t close = s.find('}', pos + 1);
+			if (close == std::string::npos) return 0;
+			size_t len = close - pos - 1;
+			if (len != 6 && len != 8) return 0;
+			for (size_t k = 1; k <= len; ++k) if (!hex(s[pos + k])) return 0;
+			return len;
+		};
+		const auto parse = [&](const std::string& s, size_t pos, size_t len) {
+			c[0] = c[1] = c[2] = 255; c[3] = 255;
+			sscanf_s(&s[pos + 1], "%02x%02x%02x", &c[0], &c[1], &c[2]);
+			if (len == 8) sscanf_s(&s[pos + 7], "%02x", &c[3]);
+		};
+		const auto color = [&]() { return IM_COL32(c[0], c[1], c[2], c[3]); };
 
-		if (!p_Text.empty() && p_Text[0] == '{' && p_Text.size() > 7 && p_Text[7] == '}')
-		{
-			sscanf_s(&p_Text[1], szColorFormatParse, &iColor[0], &iColor[1], &iColor[2]);
-			p_Text.erase(0, 8);
+		size_t pos = 0;
+		while (pos < p_Text.size()) {
+			size_t open = p_Text.find('{', pos);
+			if (open == std::string::npos) { Push(p_Text.substr(pos), color()); return; }
+			size_t len = tokenLen(p_Text, open);
+			Push(p_Text.substr(pos, open - pos), color());
+			if (!len) { Push(p_Text.substr(open), color()); return; }
+			parse(p_Text, open, len);
+			pos = open + len + 2;
 		}
-
-		while (1)
-		{
-			size_t sPos = p_Text.find_first_of('{');
-			if (sPos == std::string::npos) {
-				break;
-			}
-
-			if (sPos + 7 >= p_Text.size() || p_Text[sPos + 7] != '}') { // Parsing failed we don't bother with other colors...
-				break;
-			}
-
-			Push(p_Text.substr(0, sPos), IM_COL32(iColor[0], iColor[1], iColor[2], 255));
-
-			sscanf_s(&p_Text[sPos + 1], szColorFormatParse, &iColor[0], &iColor[1], &iColor[2]);
-
-			p_Text.erase(0, sPos + 8);
-		}
-
-		Push(p_Text, IM_COL32(iColor[0], iColor[1], iColor[2], 255));
+		Push(p_Text, color());
 	}
 
 	void Draw(ImDrawList* p_DrawList, ImFont* p_Font, float p_FontSize, ImVec2 p_Pos, C_ImMMenuTextMultiColorClip* p_TextClip = nullptr, ImU32 p_Override = 0)

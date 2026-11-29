@@ -1,5 +1,5 @@
 #include "menu.hpp"
-#include "aera_gui.hpp"
+#include "options.hpp"
 
 #include "../menu.hpp"
 #include "../overlay.hpp"
@@ -7,7 +7,11 @@
 #include "../utilities.hpp"
 #include "../log.hpp"
 #include "../definitions.hpp"
+#include "../config.hpp"
 #include "../forcehost.hpp"
+#include "../weapon.hpp"
+#include "../lobby.hpp"
+#include "../../platform/goldhen.h"
 
 #include <array>
 #include <cstdio>
@@ -18,30 +22,31 @@ void rebuild();
 namespace {
 
 // The save row carries a live swatch of the slot currently being edited.
-class SaveColorsOption : public aera::aeraOption {
+class SaveColorsOption : public Option {
 public:
     SaveColorsOption(std::function<void()> action)
-        : aera::aeraOption("SAVE COLORS", "Write deadops.ini.", std::move(action)) {}
+        : Option("Save colors", "Write deadops.ini.", std::move(action)) {}
     std::string valueText() const override { return {}; } // swatch only
 };
 
 submenu g_root{BRAND};
-submenu g_scripts{"SCRIPTS"};
-submenu g_config{"CONFIG"};
-submenu g_tools{"TOOLS"};
-submenu g_players{"PLAYERS"};
-submenu g_session{"SESSION"};
-submenu g_cycleMap{"CYCLE MAP"};
-submenu g_style{"CUSTOMIZE"};
-submenu g_colors{"COLORS"};
+submenu g_scripts{"Scripts"};
+submenu g_config{"Config"};
+submenu g_tools{"Tools"};
+submenu g_session{"Session"};
+submenu g_cycleMap{"Cycle map"};
+submenu g_rme{"Remote exec"};
+static bool g_cyclePrivate = false;
+static int g_cycleType = 0;
+submenu g_style{"Customize"};
+submenu g_colors{"Colors"};
 
 
 void buildRoot(submenu& menu) {
-    menu.add<aera::aeraSubmenuOption>("SCRIPTS", &g_scripts);
-    menu.add<aera::aeraSubmenuOption>("SESSION", &g_session);
-    menu.add<aera::aeraSubmenuOption>("PLAYERS", &g_players);
-    menu.add<aera::aeraSubmenuOption>("TOOLS", &g_tools);
-    menu.add<aera::aeraSubmenuOption>("CONFIG", &g_config);
+    menu.add<SubmenuOption>("Scripts", &g_scripts);
+    menu.add<SubmenuOption>("Session", &g_session);
+    menu.add<SubmenuOption>("Tools", &g_tools);
+    menu.add<SubmenuOption>("Config", &g_config);
 }
 
 void buildScripts(submenu& menu) {
@@ -52,41 +57,71 @@ void buildScripts(submenu& menu) {
         menu::overlayItem(i, item);
         active[i] = item.active;
         const std::string name = item.display ? item.display : (item.path ? item.path : "?");
-        menu.add<aera::aeraToggleOption>(name, active[i], [i] {
+        menu.add<ToggleOption>(name, active[i], [i] {
             const int cur = menu::overlaySelected();
             if (cur != i) menu::overlayMove(i - cur);
             menu::overlayToggleActive();
         });
     }
-    if (count == 0) menu.add<aera::aeraBreakOption>("NO SCRIPTS CONFIGURED");
+    if (count == 0) menu.add<BreakOption>("NO SCRIPTS CONFIGURED");
 }
+
+static std::string cfgToggleName(int i) {
+    char buf[96] = {};
+    overlay::configOptionName(i, buf, sizeof(buf));
+    return buf;
+}
+
+// Boolean config rows use the base checkbox item, not a 1/0 value row.
+class ConfigToggleOption : public Option {
+public:
+    ConfigToggleOption(int index, const char* desc)
+        : Option(cfgToggleName(index), desc), m_index(index) {}
+    bool* toggleValuePtr() override { return overlay::configOptionTogglePtr(m_index); }
+    eOptionTypes type() const override { return eOptionTypes::Toggle; }
+    void action(eActionType t) override {
+        if (t != eActionType::Enter) return;
+        bool* v = overlay::configOptionTogglePtr(m_index);
+        if (!v) return;
+        *v = !*v;
+        overlay::configOptionToggleSet(m_index, *v);
+        overlay::saveConfig();
+    }
+private:
+    int m_index;
+};
 
 void buildConfig(submenu& menu) {
     struct Row { int cfg; const char* header; };
     static const Row kRows[] = {
         {-1, "GAME"},       {9,nullptr},{10,nullptr},{14,nullptr},
         {-1, "INPUT"},      {15,nullptr},
+        {-1, "OVERLAY"},    {16,nullptr},{17,nullptr},
     };
     for (const Row& r : kRows) {
-        if (r.cfg < 0) { menu.add<aera::aeraBreakOption>(r.header); continue; }
+        if (r.cfg < 0) { menu.add<BreakOption>(r.header); continue; }
         if (r.cfg >= overlay::configOptionCount()) continue;
+        if (r.cfg == 10 || r.cfg == 16 || r.cfg == 17) {
+            menu.add<ConfigToggleOption>(r.cfg, "Toggle on or off.");
+            continue;
+        }
         char name[128] = {};
         overlay::configOptionName(r.cfg, name, sizeof(name));
-        menu.add<aera::aeraConfigOption>(name, r.cfg);
+        menu.add<ConfigOption>(name, r.cfg);
     }
-    menu.add<aera::aeraBreakOption>("STYLE");
-    menu.add<aera::aeraSubmenuOption>("CUSTOMIZE", &g_style);
-    menu.add<aera::aeraSubmenuOption>("COLORS", &g_colors);
-    menu.add<aera::aeraBreakOption>("FILE");
-    menu.add<aera::aeraOption>("SAVE CONFIG", "Write deadops.ini.", [] {
+    menu.add<BreakOption>("STYLE");
+    menu.add<SubmenuOption>("Customize", &g_style);
+    menu.add<SubmenuOption>("Colors", &g_colors);
+    menu.add<BreakOption>("FILE");
+    menu.add<Option>("Save config", "Write deadops.ini.", [] {
         bool ok = overlay::saveConfig();
         toast(ok ? "Config saved" : "Config save failed", ok ? toastGood() : toastBad(), 2.0f);
     });
-    menu.add<aera::aeraOption>("WRITE BUG REPORT", "Write /data/DeadOps/bugreport.txt.", [] {
+    menu.add<Option>("Write bug report", "Write /data/DeadOps/bugreport.txt.", [] {
         bool ok = deadops::log::writeBugReport();
         toast(ok ? "Bug report written" : "Bug report failed", ok ? toastGood() : toastBad(), 2.0f);
     });
-    menu.add<aera::aeraOption>("RESET TO DEFAULTS", "Restore defaults.", [] {
+    menu.add<Option>("Reset to defaults", "Restore defaults.", [] {
         overlay::configResetUnlocked();
         overlay::saveConfig();
         g_rebuildPending = true;
@@ -96,62 +131,144 @@ void buildConfig(submenu& menu) {
 
 void buildGuiStyle(submenu& menu) {
     auto& s = g_guiStyle;
-    menu.add<aera::aeraBreakOption>("GENERAL");
+    menu.add<BreakOption>("GENERAL");
     for (int cfg : {0, 1, 6}) {
         char name[128] = {};
         overlay::configOptionName(cfg, name, sizeof(name));
-        menu.add<aera::aeraConfigOption>(name, cfg);
+        menu.add<ConfigOption>(name, cfg);
     }
-    menu.add<aera::aeraBreakOption>("LAYOUT");
-    menu.add<aera::aeraNumberOption<float>>("Header size", s.headerSize, 0.01f, 0.30f, 0.005f, true, false,
+    menu.add<BreakOption>("LAYOUT");
+    menu.add<NumberOption<float>>("Header size", s.headerSize, 0.01f, 0.30f, 0.005f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraNumberOption<float>>("Subtitle size", s.subtitleSize, 0.01f, 0.30f, 0.005f, true, false,
+    menu.add<NumberOption<float>>("Subtitle size", s.subtitleSize, 0.01f, 0.30f, 0.005f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraNumberOption<float>>("Row height", s.optionSize, 0.01f, 0.05f, 0.002f, true, false,
+    menu.add<NumberOption<float>>("Row height", s.optionSize, 0.01f, 0.05f, 0.002f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraNumberOption<float>>("Footer size", s.footerSize, 0.01f, 0.30f, 0.005f, true, false,
+    menu.add<NumberOption<float>>("Footer size", s.footerSize, 0.01f, 0.30f, 0.005f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraNumberOption<float>>("Description size", s.descriptionSize, 0.01f, 0.30f, 0.005f, true, false,
+    menu.add<NumberOption<float>>("Description size", s.descriptionSize, 0.01f, 0.30f, 0.005f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraNumberOption<float>>("Description height", s.descriptionHeight, 0.0f, 0.10f, 0.005f, true, false,
+    menu.add<NumberOption<float>>("Description height", s.descriptionHeight, 0.0f, 0.10f, 0.005f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraBreakOption>("LAYOUT");
-    menu.add<aera::aeraNumberOption<float>>("Panel X", s.posX, 0.0f, 1.0f, 0.01f, true, false,
+    menu.add<BreakOption>("LAYOUT");
+    menu.add<NumberOption<float>>("Panel X", s.posX, 0.0f, 1.0f, 0.01f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraNumberOption<float>>("Panel Y", s.posY, 0.0f, 0.95f, 0.01f, true, false,
+    menu.add<NumberOption<float>>("Panel Y", s.posY, 0.0f, 0.95f, 0.01f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraNumberOption<float>>("Panel width", s.width, 0.10f, 0.80f, 0.01f, true, false,
+    menu.add<NumberOption<float>>("Panel width", s.width, 0.10f, 0.80f, 0.01f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraNumberOption<float>>("Padding", s.padding, 1.0f, 10.0f, 0.1f, true, false,
+    menu.add<NumberOption<float>>("Padding", s.padding, 1.0f, 10.0f, 0.1f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraNumberOption<float>>("Scroll speed", s.scrollSpeed, 1.0f, 60.0f, 1.0f, true, false,
+    menu.add<NumberOption<float>>("Scroll speed", s.scrollSpeed, 1.0f, 60.0f, 1.0f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraBreakOption>("FONTS");
-    menu.add<aera::aeraNumberOption<float>>("Title font", s.fontTitle, 0.10f, 3.0f, 0.05f, true, false,
+    menu.add<BreakOption>("FONTS");
+    menu.add<NumberOption<float>>("Title font", s.fontTitle, 0.10f, 3.0f, 0.05f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraNumberOption<float>>("Body font", s.fontBody, 0.10f, 2.0f, 0.02f, true, false,
+    menu.add<NumberOption<float>>("Body font", s.fontBody, 0.10f, 2.0f, 0.02f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraNumberOption<float>>("Break font", s.fontBreak, 0.10f, 2.0f, 0.02f, true, false,
+    menu.add<NumberOption<float>>("Break font", s.fontBreak, 0.10f, 2.0f, 0.02f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<aera::aeraNumberOption<float>>("Description font", s.fontDescription, 0.10f, 2.0f, 0.02f, true, false,
+    menu.add<NumberOption<float>>("Description font", s.fontDescription, 0.10f, 2.0f, 0.02f, true, false,
         [] { g_rebuildPending = true; });
 }
 
 void buildColors(submenu& menu) {
-    menu.add<aera::aeraColorSlotOption>();
-    menu.add<aera::aeraColorChannelOption>("RED",   [] { return (int)deadops_ui::g_colorSlot; }, 0);
-    menu.add<aera::aeraColorChannelOption>("GREEN", [] { return (int)deadops_ui::g_colorSlot; }, 1);
-    menu.add<aera::aeraColorChannelOption>("BLUE",  [] { return (int)deadops_ui::g_colorSlot; }, 2);
-    menu.add<aera::aeraColorChannelOption>("ALPHA", [] { return (int)deadops_ui::g_colorSlot; }, 3);
+    menu.add<ColorSlotOption>();
+    menu.add<ColorChannelOption>("Red",   [] { return (int)deadops_ui::g_colorSlot; }, 0);
+    menu.add<ColorChannelOption>("Green", [] { return (int)deadops_ui::g_colorSlot; }, 1);
+    menu.add<ColorChannelOption>("Blue",  [] { return (int)deadops_ui::g_colorSlot; }, 2);
+    menu.add<ColorChannelOption>("Alpha", [] { return (int)deadops_ui::g_colorSlot; }, 3);
     menu.add<SaveColorsOption>([] {
         bool ok = overlay::saveConfig();
         toast(ok ? "Colours saved" : "Colour save failed", ok ? toastGood() : toastBad(), 2.0f);
     });
 }
 
+// RME — in-process remote execution driven from ImGui. The SPRX already runs
+// inside the game, so a resolved address is callable directly with SysV args.
+struct RmeState {
+    uint32_t addr = 0;
+    uint32_t addend = 0;
+    uint32_t arg[6] = {};
+    uint64_t result = 0;
+    uint64_t peek = 0;
+    uint64_t target() const { return (uint64_t)addr + addend; }
+};
+static RmeState g_rmeState;
+
+// A data pointer passes a numeric range check but faults when called.
+static bool executableAddress(uint64_t addr) {
+    if (!addr) return false;
+    SceKernelVirtualQueryInfo info;
+    void* cursor = nullptr;
+    while (sceKernelVirtualQuery(cursor, SCE_KERNEL_VQ_FIND_NEXT,
+                                 &info, sizeof(info)) >= 0) {
+        uintptr_t s = (uintptr_t)info.start, e = (uintptr_t)info.end;
+        if (e <= s) break;
+        if (addr >= s && addr < e) return (info.protection & 4) != 0;
+        cursor = (void*)e;
+    }
+    return false;
+}
+
+class RmeValueOption : public Option {
+public:
+    RmeValueOption(const char* name, uint64_t* value, const char* desc)
+        : Option(name, desc), m_value(value) {}
+    std::string valueText() const override {
+        char buf[24];
+        snprintf(buf, sizeof(buf), "%016llX", (unsigned long long)*m_value);
+        return buf;
+    }
+    eOptionTypes type() const override { return eOptionTypes::Base; }
+private:
+    uint64_t* m_value;
+};
+
+void buildRme(submenu& menu) {
+    menu.add<BreakOption>("TARGET ADDRESS");
+    menu.add<NumberOption<uint32_t>>("Address", g_rmeState.addr,
+        0u, 0xFFFFFFFFu, 0x100u);
+    menu.add<NumberOption<uint32_t>>("Offset", g_rmeState.addend,
+        0u, 0xFFFFFFFFu, 1u);
+    menu.add<BreakOption>("SYSV ARGUMENTS");
+    for (int i = 0; i < 6; ++i) {
+        char label[16];
+        snprintf(label, sizeof(label), "Arg %d", i + 1);
+        menu.add<NumberOption<uint32_t>>(label, g_rmeState.arg[i],
+            0u, 0xFFFFFFFFu, 1u);
+    }
+    menu.add<BreakOption>("EXECUTE");
+    // Calling a wrong-signature target faults the process; verify the page is
+    // executable and use a throwaway title before trying an unknown address.
+    menu.add<Option>("Call", "Call target with six SysV arguments.", [] {
+        const uint64_t target = g_rmeState.target();
+        if (!hasValidOffset(target) || !executableAddress(target)) return;
+        using Fn = uint64_t (*)(uint64_t, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t);
+        auto fn = reinterpret_cast<Fn>(static_cast<uintptr_t>(target));
+        g_rmeState.result = fn(g_rmeState.arg[0], g_rmeState.arg[1],
+            g_rmeState.arg[2], g_rmeState.arg[3], g_rmeState.arg[4], g_rmeState.arg[5]);
+    });
+    menu.add<Option>("Read u32", "Read four bytes at target.", [] {
+        uint32_t v = 0;
+        if (gh_read(&v, g_rmeState.target(), 4) == 0) g_rmeState.peek = v;
+    });
+    menu.add<Option>("Write u32", "Write the low word of Peek to target.", [] {
+        const uint64_t target = g_rmeState.target();
+        if (target) {
+            uint32_t v = (uint32_t)g_rmeState.peek;
+            gh_write(&v, target, 4);
+        }
+    });
+    menu.add<RmeValueOption>("Peek", &g_rmeState.peek, "Last value read at target.");
+    menu.add<RmeValueOption>("Result", &g_rmeState.result, "Full 64-bit return of Call.");
+}
+
 void buildTools(submenu& menu) {
+    menu.add<SubmenuOption>("Remote exec", &g_rme);
     if (!console::available()) {
-        menu.add<aera::aeraBreakOption>("TOOLS UNAVAILABLE");
+        menu.add<BreakOption>("TOOLS UNAVAILABLE");
         return;
     }
     static const char* const allowed[] = {
@@ -164,7 +281,7 @@ void buildTools(submenu& menu) {
         bool keep = false;
         for (const char* a : allowed) if (std::strcmp(name, a) == 0) { keep = true; break; }
         if (!keep) continue;
-        menu.add<aera::aeraOption>(name, "Run command.", [i] {
+        menu.add<Option>(name, "Run command.", [i] {
             console::runFeature(i);
             g_rebuildPending = true;
         });
@@ -181,10 +298,10 @@ public:
     // Codenames extracted from the live module dumps in C:\Users\HP\Desktop\OFFSETS
     // (map_000_400000.bin for MP and ZM), filtered to real map assets.
     static constexpr Entry kZM[] = {
-        {"zm_transit", "Tranzit"}, {"zm_transit_dr", "Tranzit DR"},
-        {"zm_transit_tm", "Tranzit TM"}, {"zm_highrise", "Kino / Highrise"},
-        {"zm_prison", "Five / Prison"}, {"zm_nuked", "Nuketown Zombies"},
-        {"zm_buried", "Buried"}, {"zm_tomb", "Origins / Tomb"},
+        {"zm_transit", "TranZit"}, {"zm_transit_dr", "Diner"},
+        {"zm_transit_tm", "Town"}, {"zm_highrise", "Die Rise"},
+        {"zm_prison", "Mob of the Dead"}, {"zm_nuked", "Nuketown Zombies"},
+        {"zm_buried", "Buried"}, {"zm_tomb", "Origins"},
     };
     static constexpr Entry kMP[] = {
         {"mp_raid", "Raid"}, {"mp_carrier", "Carrier"}, {"mp_dig", "Dig"},
@@ -202,10 +319,19 @@ public:
         {"mp_turbine", "Turbine"}, {"mp_uplink", "Uplink"},
         {"mp_vertigo", "Vertigo"}, {"mp_village", "Village"},
     };
-    CycleMapOption() : baseOption("MAP", "LEFT/RIGHT select, CROSS load.") {
-        if (g_game && g_game->id == T6_ZM) { m_maps = kZM; m_count = (int)(sizeof(kZM) / sizeof(kZM[0])); m_gametype = "zclassic"; }
-        else if (g_game && g_game->id == T6_MP) { m_maps = kMP; m_count = (int)(sizeof(kMP) / sizeof(kMP[0])); m_gametype = "tdm"; }
-        else { m_maps = nullptr; m_count = 0; m_gametype = nullptr; }
+    static const char* gametype() {
+        if (g_game && g_game->id == T6_ZM)
+            return (g_cycleType & 1) ? "zgrief" : "zclassic";
+        if (g_game && g_game->id == T6_MP) {
+            static const char* const kTypes[] = {"tdm", "dm", "dom", "ctf", "koth", "snd"};
+            return kTypes[static_cast<size_t>(g_cycleType) % 6];
+        }
+        return nullptr;
+    }
+    CycleMapOption() : baseOption("Map", "Left/Right to select, Cross to load.") {
+        if (g_game && g_game->id == T6_ZM) { m_maps = kZM; m_count = (int)(sizeof(kZM) / sizeof(kZM[0])); }
+        else if (g_game && g_game->id == T6_MP) { m_maps = kMP; m_count = (int)(sizeof(kMP) / sizeof(kMP[0])); }
+        else { m_maps = nullptr; m_count = 0; }
     }
     std::string valueText() const override {
         if (!m_count) return "NO MAPS FOR MODE";
@@ -219,27 +345,41 @@ public:
         else if (type == eActionType::Enter) {
             // The decompiled engine formats map loads as
             // "g_gametype %s; map %s" (decompiledcodzm.c:645208).
+            // Cbuf_AddText queues one command per call. Sending the gametype
+            // and map in a single `;` line is parsed inconsistently, so issue
+            // them as two commands in the required order.
             char cmd[160];
-            snprintf(cmd, sizeof(cmd), "g_gametype %s; map %s\n",
-                     m_gametype, m_maps[m_index].code);
+            if (g_cyclePrivate) {
+                // Public matches are matchmaking-controlled: `map` there only
+                // changes the local client. A private party is the host-owned
+                // session where map changes actually propagate.
+                console::exec("set xblive_privatematch 1\n");
+                console::exec("xstartprivateparty\n");
+            }
+            snprintf(cmd, sizeof(cmd), "set g_gametype %s\n", gametype());
+            console::exec(cmd);
+            snprintf(cmd, sizeof(cmd), "map %s\n", m_maps[m_index].code);
             console::exec(cmd);
         }
     }
 private:
     const Entry* m_maps = nullptr;
     int m_count = 0;
-    const char* m_gametype = nullptr;
     static int m_index;
 };
 int CycleMapOption::m_index = 0;
 
 
-class ForceHostOption : public aera::aeraOption {
+class ForceHostOption : public Option {
 public:
     ForceHostOption()
-        : aera::aeraOption("FORCE HOST", "Toggle BO2 host patches.") {}
+        : Option("Force host", "Toggle BO2 host patches.") {}
+private:
+    bool m_cached = false;
+public:
     std::string valueText() const override { return forcehost::status(); }
-    eOptionTypes type() const override { return eOptionTypes::Base; }
+    bool* toggleValuePtr() override { m_cached = forcehost::active(); return &m_cached; }
+    eOptionTypes type() const override { return eOptionTypes::Toggle; }
     void action(eActionType type) override {
         if (type == eActionType::Enter) {
             forcehost::requestToggle();
@@ -248,9 +388,38 @@ public:
     }
 };
 
+class NoAimOption : public Option {
+public:
+    NoAimOption() : Option("No recoil / spread", "Zero view kick and weapon spread.") {}
+private:
+    bool m_cached = false;
+public:
+    std::string valueText() const override { return weapon::status(); }
+    bool* toggleValuePtr() override { m_cached = weapon::active(); return &m_cached; }
+    eOptionTypes type() const override { return eOptionTypes::Toggle; }
+    void action(eActionType t) override {
+        if (t == eActionType::Enter) weapon::requestToggle();
+    }
+};
+
+class LobbySizeOption : public NumberOption<int> {
+public:
+    static int& pending() {
+        static int value = lobby::size();
+        return value;
+    }
+    LobbySizeOption()
+        : NumberOption<int>("Lobby size", "Left/Right to select, Cross to apply.",
+                                pending(), 1, 18, 1) {}
+    void action(eActionType t) override {
+        if (t == eActionType::Enter) { lobby::setSize(pending()); return; }
+        NumberOption<int>::action(t);
+    }
+};
+
 void buildSession(submenu& menu) {
     if (!console::available()) {
-        menu.add<aera::aeraBreakOption>("SESSION UNAVAILABLE");
+        menu.add<BreakOption>("SESSION UNAVAILABLE");
         return;
     }
     static const char* const sessionOnly[] = {
@@ -265,40 +434,48 @@ void buildSession(submenu& menu) {
         bool keep = false;
         for (const char* s : sessionOnly) if (std::strcmp(name, s) == 0) { keep = true; break; }
         if (!keep) continue;
-        menu.add<aera::aeraOption>(name, "Run session command.", [i] {
+        // A disconnect/match exit tears down the session the patches act on.
+        // Restore force-host first so no write lands during teardown.
+        const bool isExit = std::strstr(name, "EXIT") != nullptr ||
+                            std::strstr(name, "DISCONNECT") != nullptr;
+        menu.add<Option>(name, "Run session command.", [i, isExit] {
+            if (isExit && forcehost::active() && !forcehost::working())
+                forcehost::requestToggle();
             console::runFeature(i);
             g_rebuildPending = true;
         });
     }
     if (forcehost::supported()) {
-        menu.add<aera::aeraBreakOption>("HOST");
+        menu.add<BreakOption>("HOST");
         menu.add<ForceHostOption>();
+        if (lobby::available()) menu.add<LobbySizeOption>();
     }
-    menu.add<aera::aeraBreakOption>("MAP");
-    menu.add<aera::aeraSubmenuOption>("CYCLE MAP", &g_cycleMap);
+    if (weapon::available()) {
+        menu.add<BreakOption>("AIM");
+        menu.add<NoAimOption>();
+    }
+    menu.add<BreakOption>("MAP");
+    menu.add<SubmenuOption>("Cycle map", &g_cycleMap);
 }
+
+class CycleTypeOption : public baseOption {
+public:
+    CycleTypeOption() : baseOption("Game type", "Left/Right to change game/mode type.") {}
+    std::string valueText() const override {
+        const char* t = CycleMapOption::gametype();
+        return t ? t : "NONE";
+    }
+    eOptionTypes type() const override { return eOptionTypes::Vector; }
+    void action(eActionType a) override {
+        if (a == eActionType::Left)  g_cycleType = (g_cycleType + 5) % 6;
+        if (a == eActionType::Right) g_cycleType = (g_cycleType + 1) % 6;
+    }
+};
 
 void buildCycleMap(submenu& menu) {
+    menu.add<ToggleOption>("Private party", g_cyclePrivate, [] {});
+    menu.add<CycleTypeOption>();
     menu.add<CycleMapOption>();
-}
-
-void buildPlayers(submenu& menu) {
-    if (!console::available()) {
-        menu.add<aera::aeraBreakOption>("PLAYERS UNAVAILABLE");
-        return;
-    }
-    const int count = console::refreshPlayers();
-    for (int i = 0; i < count; ++i) {
-        console::PlayerInfo info{};
-        if (!console::playerCopy(i, info) || !info.active) continue;
-        menu.add<aera::aeraOption>(std::string(info.name) + " | PERKS", "Give all perks.", [i] {
-            console::playerGiveAllPerks(i);
-        });
-        menu.add<aera::aeraOption>(std::string(info.name) + " | KICK", "Kick the player.", [i] {
-            console::playerKick(i);
-        });
-    }
-    if (count == 0) menu.add<aera::aeraBreakOption>("NO PLAYERS IN MATCH");
 }
 
 submenu* findSubmenu(const std::string& name) {
@@ -307,9 +484,9 @@ submenu* findSubmenu(const std::string& name) {
     if (name == g_scripts.name()) return &g_scripts;
     if (name == g_config.name()) return &g_config;
     if (name == g_tools.name()) return &g_tools;
-    if (name == g_players.name()) return &g_players;
     if (name == g_session.name()) return &g_session;
     if (name == g_cycleMap.name()) return &g_cycleMap;
+    if (name == g_rme.name()) return &g_rme;
     return nullptr;
 }
 
@@ -317,14 +494,14 @@ submenu* findSubmenu(const std::string& name) {
 
 void initialize() {
     g_root = submenu{BRAND, buildRoot};
-    g_scripts = submenu{"SCRIPTS", buildScripts};
-    g_config = submenu{"CONFIG", buildConfig};
-    g_tools = submenu{"TOOLS", buildTools};
-    g_players = submenu{"PLAYERS", buildPlayers};
-    g_session = submenu{"SESSION", buildSession};
-    g_cycleMap = submenu{"CYCLE MAP", buildCycleMap};
-    g_style = submenu{"CUSTOMIZE", buildGuiStyle};
-    g_colors = submenu{"COLORS", buildColors};
+    g_scripts = submenu{"Scripts", buildScripts};
+    g_config = submenu{"Config", buildConfig};
+    g_tools = submenu{"Tools", buildTools};
+    g_session = submenu{"Session", buildSession};
+    g_cycleMap = submenu{"Cycle map", buildCycleMap};
+    g_rme = submenu{"Remote exec", buildRme};
+    g_style = submenu{"Customize", buildGuiStyle};
+    g_colors = submenu{"Colors", buildColors};
     rebuild();
 }
 
@@ -346,9 +523,9 @@ void rebuild() {
     g_scripts.reset();
     g_config.reset();
     g_tools.reset();
-    g_players.reset();
     g_session.reset();
     g_cycleMap.reset();
+    g_rme.reset();
     g_style.reset();
     g_colors.reset();
     g_menus.push(g_root);

@@ -62,8 +62,8 @@ struct color {
 
 struct sprite {
     std::string id;          // sprite name used by the asset lookup
-    std::string texture;     // Aera: m_texture
-    float rotation{};        // Aera: m_rotation
+    std::string texture;     // texture id
+    float rotation{};        // rotation
 };
 
 struct lerping_float {
@@ -177,27 +177,28 @@ inline uint32_t packColor(const color& c) {
 // Factory palette. Anything loaded from deadops.ini that differs from this
 // table is treated as a user-owned colour, so the accent ramp cannot clobber it.
 inline const uint32_t kColorDefaults[kColorCount] = {
-    IM_COL32(0,186,255,255), IM_COL32(255,255,255,255),
-    IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255), IM_COL32(255,255,255,255),
-    IM_COL32(0,0,0,180),    IM_COL32(255,255,255,255), IM_COL32(10,10,10,255),
+    // ImGuiMMenu's factory scheme: dark red on black, white text and boxes.
+    IM_COL32(160,0,0,255),   IM_COL32(255,255,255,255),
+    IM_COL32(0,0,0,255),     IM_COL32(255,255,255,255), IM_COL32(255,255,255,255),
+    IM_COL32(0,0,0,180),     IM_COL32(255,255,255,255), IM_COL32(10,10,10,255),
     IM_COL32(255,255,255,255),
-    IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255),
-    IM_COL32(0,0,0,220),    IM_COL32(255,255,255,255),
-    IM_COL32(4,32,57,255),  IM_COL32(57,116,200,255),
-    IM_COL32(130,214,157,255), IM_COL32(200,25,80,255),
-    IM_COL32(10,13,18,255), IM_COL32(236,240,248,255),
-    IM_COL32(255,255,255,255), IM_COL32(0,186,255,255), IM_COL32(236,240,248,255)
+    IM_COL32(0,0,0,220),     IM_COL32(255,255,255,255),
+    IM_COL32(0,0,0,200),     IM_COL32(255,255,255,255),
+    IM_COL32(140,0,0,255),   IM_COL32(140,0,0,255),
+    IM_COL32(255,255,255,255), IM_COL32(255,255,255,255),
+    IM_COL32(10,13,18,255),  IM_COL32(236,240,248,255),
+    IM_COL32(160,0,0,180),   IM_COL32(160,0,0,255), IM_COL32(236,240,248,255)
 };
+
 
 // Single source of truth for GUI styling. Populated from deadops.ini [gui]
 // by overlay.cpp; no GUI element may keep its own hard-coded values.
 struct GuiStyle {
-    float headerSize{0.045f}, subtitleSize{0.040f}, optionSize{0.035f};
-    float footerSize{0.040f}, descriptionSize{0.033f}, descriptionHeight{0.015f};
+    float headerSize{0.100f}, subtitleSize{0.060f}, optionSize{0.050f};
+    float footerSize{0.050f}, descriptionSize{0.035f}, descriptionHeight{0.015f};
     float posX{0.14f}, posY{0.02f}, width{0.24f};
     float padding{2.1f}, scrollSpeed{12.0f}, cornerRadius{6.0f};
-    float fontBody{0.34f}, fontTitle{0.50f}, fontBreak{0.35f}, fontDescription{0.30f};
-    float faceBody{1}, faceTitle{1}, faceBreak{1}, faceDescription{1}; // 1 = embedded Metrophobic
+    float fontBody{0.34f}, fontTitle{0.68f}, fontBreak{0.35f}, fontDescription{0.30f};
     // Packed IM_COL32 (AABBGGRR) values, one per ColorRole.
     uint32_t palette[kColorCount];
     GuiStyle() { std::memcpy(palette, kColorDefaults, sizeof(palette)); }
@@ -471,11 +472,12 @@ inline void pushMenu(submenu* menu) {
 
 inline void popMenu() {
     if (!stackValid()) return;
-    // Aera refuses to pop the Home menu; closing is a separate action.
+    // Closing the root menu is a separate action.
     if (g_menus.size() <= 1 || currentMenu().name() == "Home") {
         g_open = false;
         g_openRequest.store(2, std::memory_order_release);
-        if (g_closeCallback) g_closeCallback();
+        // Callback runs in tickUIState, not here: pumpMenuInput is mid-frame
+        // and the close path writes config, which must not re-enter here.
         return;
     }
     g_menus.pop();
@@ -512,6 +514,7 @@ inline void tickUIState() {
         g_pushMenu = false;
         for (auto& p : g_pending) p.store(false);
         for (auto& h : g_held) h.store(false);
+        if (g_closeCallback) g_closeCallback();
         // Keep the stack intact; reopen restores where the user left off.
     }
     if (!g_open || !stackValid()) return;

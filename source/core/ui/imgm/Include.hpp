@@ -49,6 +49,7 @@ public:
 	float BreakSize = 0.f;
 	float DescriptionSize = 0.f;
 	float Padding = 10.f;
+	float ScrollSpeed = IMMENU_ITEM_NAME_SCROLL_SPEED;
 	double m_CurrentTime = 0.0;
 	ImDrawList* m_DrawList;
 	ImVec2 m_DrawPos;
@@ -750,7 +751,7 @@ public:
 				C_ImMMenuTextMultiColorClip m_ItemNameClip({ 0.f, 0.f }, { vTextPos.x, vTextPos.y, vTextPos.x + m_ItemNameHorizontalMax, vTextPos.y + vTextSize.y });
 				if (m_Selected && vTextSize.x > m_ItemNameHorizontalMax)
 				{
-					ItemNameScroll.Update(m_CurrentTime, m_ItemNameHorizontalMax - vTextSize.x, 0.f, IMMENU_ITEM_NAME_SCROLL_SPEED, IMMENU_ITEM_NAME_SCROLL_WAIT_TIME);
+					ItemNameScroll.Update(m_CurrentTime, m_ItemNameHorizontalMax - vTextSize.x, 0.f, ScrollSpeed, IMMENU_ITEM_NAME_SCROLL_WAIT_TIME);
 					m_ItemNameClip.m_Offset.x += ItemNameScroll.m_Value;
 				}
 

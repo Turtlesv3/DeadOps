@@ -1,14 +1,9 @@
 #pragma once
 
-// 1:1 compatibility layer for Aera's ImGui GUI framework.
+// Option model feeding the ImGuiMMenu renderer.
 //
-// Aera works in NDC (0..1) with centre-based rectangles and game-owned
-// sprites/sounds. DeadOps works in pixels with top-left rectangles. The
-// drawing:: shim below converts Aera coordinates into the DeadOps pixel space
-// and routes textures/audio through replaceable hooks, so the ported classes
-// keep Aera's behaviour without depending on GTA V natives.
-//
-// These option/config classes feed ImMMenu; the Aera draw composition is unused.
+// These option classes carry names, values and actions only. Every row is
+// rendered by ImGuiMMenu through imgm_menu.hpp; there is no second GUI layer.
 
 #include "menu.hpp"
 
@@ -23,12 +18,11 @@
 #include <vector>
 
 namespace deadops_ui {
-namespace aera {
-
 namespace math {
 template <typename T>
 inline bool are_numbers_equal(T a, T b) {
-    return std::abs(a - b) <= std::numeric_limits<T>::epsilon();
+    const double diff = std::abs(static_cast<double>(a) - static_cast<double>(b));
+    return diff <= static_cast<double>(std::numeric_limits<T>::epsilon());
 }
 inline std::string to_fixed(double n, int amount) {
     const double p = std::pow(10.0, amount);
@@ -64,37 +58,33 @@ inline soundData g_down{true, "NAV_UP_DOWN"};
 // Replaceable audio sink. Default is a no-op until an ORBIS backend is bound.
 inline void (*g_soundSink)(const soundData&) = nullptr;
 
-namespace drawing {
-
 namespace sounds {
 inline void queue(const soundData& sound) {
     if (sound.m_active && g_soundSink) g_soundSink(sound);
 }
 } // namespace sounds
 
-} // namespace drawing
-
 // -------------------------------------------------------- element classes
-class aeraOption : public baseOption {
+class Option : public baseOption {
 public:
-    aeraOption(const std::string& name, const std::string& desc, std::function<void()> action = {})
+    Option(const std::string& name, const std::string& desc, std::function<void()> action = {})
         : baseOption(name, desc, std::move(action)) {}
-    aeraOption(const std::string& name, std::function<void()> action = {})
-        : aeraOption(name, {}, std::move(action)) {}
+    Option(const std::string& name, std::function<void()> action = {})
+        : Option(name, {}, std::move(action)) {}
 
     eOptionTypes type() const override { return eOptionTypes::Regular; }
 };
 
-class aeraBreakOption : public baseOption {
+class BreakOption : public baseOption {
 public:
-    explicit aeraBreakOption(const std::string& name) : baseOption(name, {}, {}) {}
+    explicit BreakOption(const std::string& name) : baseOption(name, {}, {}) {}
 
     eOptionTypes type() const override { return eOptionTypes::Break; }
 };
 
-class aeraToggleOption : public baseOption {
+class ToggleOption : public baseOption {
 public:
-    aeraToggleOption(const std::string& name, bool& value, std::function<void()> action = {})
+    ToggleOption(const std::string& name, bool& value, std::function<void()> action = {})
         : baseOption(name, {}, std::move(action)), m_value(value) {}
     std::string valueText() const override { return m_value ? "ON" : "OFF"; }
     bool* toggleValuePtr() override { return &m_value; }
@@ -109,21 +99,26 @@ private:
 };
 
 template <typename T>
-class aeraNumberOption : public baseOption {
+class NumberOption : public baseOption {
 public:
     std::string valueText() const override {
         return math::remove_zeros(math::to_fixed((double)m_value, 2));
     }
-    aeraNumberOption(const std::string& name, const std::string& description,
+    NumberOption(const std::string& name, const std::string& description,
                      T& value, T min, T max, T step = T(1), bool enableEdit = false,
                      bool onChange = false, std::function<void()> action = {})
         : baseOption(name, description, std::move(action)), m_value(value), m_min(min),
           m_max(max), m_step(step), m_enableEdit(enableEdit), m_onChange(onChange) {}
-    aeraNumberOption(std::string name, T& value, T min, T max, T step = T(1),
+    NumberOption(std::string name, T& value, T min, T max, T step = T(1),
                      bool enableEdit = false, bool onChange = false,
                      std::function<void()> action = {})
-        : aeraNumberOption(name, {}, value, min, max, step, enableEdit, onChange,
+        : NumberOption(name, {}, value, min, max, step, enableEdit, onChange,
                            std::move(action)) {}
+
+    T value() const { return m_value; }
+    T minValue() const { return m_min; }
+    T maxValue() const { return m_max; }
+    T stepValue() const { return m_step; }
 
     void action(eActionType type) override {
         bool run = false;
@@ -142,6 +137,7 @@ public:
 private:
     bool decrement() {
         if (math::are_numbers_equal(m_value, m_min)) { m_value = m_max; return false; }
+        if (m_value < m_step) { m_value = m_min; return true; }
         T next = m_value - m_step;
         if (next < m_min) next = m_min;
         m_value = next; return true;
@@ -156,21 +152,21 @@ private:
 };
 
 template <typename T>
-class aeraVectorOption : public baseOption {
+class VectorOption : public baseOption {
 public:
     std::string valueText() const override {
         if (m_value.empty()) return "(empty)";
         const std::size_t p = (std::size_t)std::clamp<int64_t>(m_pos, 0, (int64_t)m_value.size() - 1);
         return m_value[p];
     }
-    aeraVectorOption(const std::string& name, const std::string& description,
+    VectorOption(const std::string& name, const std::string& description,
                      std::vector<T> value, int64_t& pos, bool onChange = false,
                      std::function<void()> action = {})
         : baseOption(name, description, std::move(action)), m_value(std::move(value)),
           m_pos(pos), m_onChange(onChange) {}
-    aeraVectorOption(std::string name, std::vector<T> value, int64_t& pos,
+    VectorOption(std::string name, std::vector<T> value, int64_t& pos,
                      bool onChange = false, std::function<void()> action = {})
-        : aeraVectorOption(name, {}, std::move(value), pos, onChange, std::move(action)) {}
+        : VectorOption(name, {}, std::move(value), pos, onChange, std::move(action)) {}
 
     void action(eActionType type) override {
         bool run = false;
@@ -191,16 +187,15 @@ private:
     std::vector<T> m_value; int64_t& m_pos; bool m_onChange;
 };
 
-// DeadOps config row implemented with the Aera drawing API, so config and
-// base-style options share one coordinate space (NDC).
-class aeraConfigOption : public baseOption {
+// Config row: value text comes from the live overlay config.
+class ConfigOption : public baseOption {
 public:
     std::string valueText() const override {
         char v[96] = {};
         overlay::configOptionValue(m_index, v, sizeof(v));
         return v;
     }
-    aeraConfigOption(const std::string& label, int index)
+    ConfigOption(const std::string& label, int index)
         : baseOption(label, "SELECT / LEFT / RIGHT to change."), m_index(index) {}
 
     void action(eActionType type) override {
@@ -225,9 +220,9 @@ private:
 
 // Palette slot selector. Names are read live from the role table so the row
 // is always populated, even after a menu rebuild.
-class aeraColorSlotOption : public baseOption {
+class ColorSlotOption : public baseOption {
 public:
-    aeraColorSlotOption()
+    ColorSlotOption()
         : baseOption("COLOR SLOT", "LEFT / RIGHT to select a colour slot.") {}
     std::string valueText() const override {
         const int n = deadops_ui::kColorCount;
@@ -246,9 +241,9 @@ public:
 };
 
 // Edits one channel of the selected palette slot in place.
-class aeraColorChannelOption : public baseOption {
+class ColorChannelOption : public baseOption {
 public:
-    aeraColorChannelOption(const std::string& name, std::function<int()> role, int channel)
+    ColorChannelOption(const std::string& name, std::function<int()> role, int channel)
         : baseOption(name, "LEFT / RIGHT to adjust (8-step)."),
           m_role(std::move(role)), m_channel(channel) {}
     std::string valueText() const override {
@@ -282,16 +277,16 @@ private:
     std::function<int()> m_role; int m_channel;
 };
 
-class aeraSubmenuOption : public baseOption {
+class SubmenuOption : public baseOption {
 public:
-    aeraSubmenuOption(const std::string& name, const std::string& description,
+    SubmenuOption(const std::string& name, const std::string& description,
                       submenu* target, std::function<void()> action = {})
         : baseOption(name, description, std::move(action)), m_target(target) {}
-    aeraSubmenuOption(const std::string& description, submenu* target,
+    SubmenuOption(const std::string& description, submenu* target,
                       std::function<void()> action = {})
         : baseOption(target ? target->name() : "", description, std::move(action)), m_target(target) {}
-    explicit aeraSubmenuOption(submenu* target, std::function<void()> action = {})
-        : aeraSubmenuOption(target ? target->name() : "", {}, target, std::move(action)) {}
+    explicit SubmenuOption(submenu* target, std::function<void()> action = {})
+        : SubmenuOption(target ? target->name() : "", {}, target, std::move(action)) {}
 
     void action(eActionType type) override {
         if (type == eActionType::Enter && m_target) pushMenu(m_target);
@@ -304,5 +299,4 @@ private:
 
 // ------------------------------------------------------------ composition
 
-} // namespace aera
 } // namespace deadops_ui
