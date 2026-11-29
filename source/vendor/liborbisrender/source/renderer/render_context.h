@@ -97,6 +97,8 @@ public:
 	static bool begin_frame(int flip_index);
 	static void update_frame();
 	static void end_frame();
+	static bool pending_dcb();
+	static void submit_pending_dcb();
 
 	static void stall();
 	static void advance_frame();
@@ -204,3 +206,6 @@ private:
 	static int sceGnmSubmitAndFlipCommandBuffersForWorkload_h(int workloadId, uint32_t count, void* dcbGpuAddrs[], uint32_t* dcbSizesInBytes, void* ccbGpuAddrs[], uint32_t* ccbSizesInBytes, uint32_t videoOutHandle, uint32_t displayBufferIndex, uint32_t flipMode, int64_t flipArg);
 	static int sceVideoOutSubmitFlip_h(uint32_t videoOutHandle, uint32_t displayBufferIndex, uint32_t flipMode, int64_t flipArg);
 };
+
+// One-shot flip-hook diagnostics (implemented by the host overlay).
+void deadops_hook_log(const char* msg);

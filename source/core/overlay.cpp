@@ -35,6 +35,8 @@
 #define OVL_WARN(fmt, ...) DO_WARN("overlay", fmt, ##__VA_ARGS__)
 #define OVL_ERR(fmt, ...) DO_ERR("overlay", fmt, ##__VA_ARGS__)
 
+void deadops_hook_log(const char* msg) { if (msg) DO_INFO("render", "%s", msg); }
+
 // liborbisrender reports create()/frame stages through weak hooks. Stages are
 // DEBUG events (ring-buffered in release); anything prefixed FAIL is an ERROR
 // and is written to log.txt immediately.
@@ -304,6 +306,10 @@ static void renderCallback(int flipIndex) {
     }
 
     std::lock_guard<std::mutex> uiLock(g_uiStateLock);
+
+    // If the previous frame was never injected into a game GNM batch (T5
+    // flips through video-out), submit our own DCB before starting a new one.
+    if (render_context::pending_dcb()) render_context::submit_pending_dcb();
 
     // While the menu is hidden there is nothing to draw. Skip the whole frame
     // (no begin/submit) so the overlay does no GPU work until it is opened.

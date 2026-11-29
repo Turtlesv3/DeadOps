@@ -489,6 +489,28 @@ void render_context::end_frame()
 	}
 }
 
+bool render_context::pending_dcb()
+{
+	return dcb_frame_ready && current_lw_context != nullptr;
+}
+
+void render_context::submit_pending_dcb()
+{
+	// Some titles flip through sceVideoOutSubmitFlip, where our DCB cannot be
+	// injected into the game's batch. Submit it ourselves without a prepareFlip
+	// packet so we do not fight the game's own flip.
+	if (!pending_dcb()) return;
+	dcb_frame_ready = false;
+	if (curr_frame_context) {
+		current_lw_context->writeAtEndOfPipe(sce::Gnm::kEopFlushCbDbCaches,
+			sce::Gnm::kEventWriteDestMemory, (void*)curr_frame_context->context_label,
+			sce::Gnm::kEventWriteSource64BitsImmediate, label_free,
+			sce::Gnm::kCacheActionNone, sce::Gnm::kCachePolicyBypass);
+	}
+	current_lw_context->submit();
+	sce::Gnm::submitDone();
+}
+
 void render_context::stall()
 {
 	while (static_cast<uint64_t>(*curr_frame_context->context_label) != label_free)

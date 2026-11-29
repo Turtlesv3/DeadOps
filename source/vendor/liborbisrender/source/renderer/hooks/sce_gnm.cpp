@@ -2,7 +2,10 @@
 
 #include <video_out.h>
 
-int render_context::sceGnmSubmitAndFlipCommandBuffers_h(uint32_t count, void* dcbGpuAddrs[], uint32_t* dcbSizesInBytes, void* ccbGpuAddrs[], uint32_t* ccbSizesInBytes, uint32_t videoOutHandle, uint32_t displayBufferIndex, uint32_t flipMode, int64_t flipArg)
+int render_context::sceGnmSubmitAndFlipCommandBuffers_h(
+	static bool s_loggedHook = false;
+	if (!s_loggedHook) { s_loggedHook = true; deadops_hook_log("flip hook: sceGnmSubmitAndFlipCommandBuffers"); }
+uint32_t count, void* dcbGpuAddrs[], uint32_t* dcbSizesInBytes, void* ccbGpuAddrs[], uint32_t* ccbSizesInBytes, uint32_t videoOutHandle, uint32_t displayBufferIndex, uint32_t flipMode, int64_t flipArg)
 {
 	if (flags & UnlockFps)
 		sceVideoOutSetFlipRate(video_out_handle, 0);
