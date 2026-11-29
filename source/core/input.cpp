@@ -65,6 +65,7 @@ static ScePthreadMutex g_menuLock;
 // Separate from g_menuLock: setMessage() is called from paths that already
 // hold g_menuLock, so reusing it would self-deadlock.
 static ScePthreadMutex g_messageLock;
+static void setMessage(const char* fmt, ...);
 static bool g_locksInitialized = false;
 static ScriptItem g_items[256];
 static int g_itemCount = 0;
@@ -391,7 +392,7 @@ static void scanFolder(const char* folder) {
 }
 
 void menu::postMessage(const char* text) {
-    setMessage("%s", text ? text : "");
+    menu::setMessage("%s", text ? text : "");
 }
 
 int menu::validateAllScripts() {

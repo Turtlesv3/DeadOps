@@ -23,6 +23,7 @@ void refresh();
 // Compile every scanned script with the built-in compiler and write each
 // exact file/line/column error to log.txt. Returns the number of failures.
 int validateAllScripts();
+void postMessage(const char* text);
 
 // Returns false if the given disk path is in the menu and disabled.
 // Returns true if the path is not tracked or is enabled.
