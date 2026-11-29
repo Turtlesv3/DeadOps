@@ -20,6 +20,8 @@ void shutdown();
 // Scan scripts for the current g_game folder and rebuild the menu list.
 void refresh();
 
+
+
 // Returns false if the given disk path is in the menu and disabled.
 // Returns true if the path is not tracked or is enabled.
 bool isPathActive(const char* path);

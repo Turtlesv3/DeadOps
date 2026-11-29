@@ -15,7 +15,7 @@ inline ImVec2 operator/(const ImVec2& a, float b) { return ImVec2(a.x / b, a.y /
 
 #define IMMENU_INLINE	inline
 
-#define IMMENU_TEXT_CENTER_VERTICAL 0.375f // You might need to change this later, but the font that is used by default has weird padding on top...
+#define IMMENU_TEXT_CENTER_VERTICAL 0.375f // tuned for the embedded Metrophobic face
 
 #define IMMENU_ITEM_NAME_SCROLL_SPEED 100.0f
 #define IMMENU_ITEM_NAME_SCROLL_WAIT_TIME 3.0
@@ -46,6 +46,10 @@ public:
 	float RowHeight = 0.f;
 	float FooterHeight = 0.f;
 	float DescriptionHeight = 0.f;
+	float BreakSize = 0.f;
+	float DescriptionSize = 0.f;
+	float Padding = 10.f;
+	float ScrollSpeed = IMMENU_ITEM_NAME_SCROLL_SPEED;
 	double m_CurrentTime = 0.0;
 	ImDrawList* m_DrawList;
 	ImVec2 m_DrawPos;
@@ -58,8 +62,6 @@ public:
 		float m_Height;
 		C_ImMMenuTextMultiColor m_Text;
 
-		void* m_Image = nullptr;
-		ImVec2 m_ImageSize;
 	};
 	Header_t Header;
 	__inline void SetHeaderText(std::string m_Text) { Header.m_Text.Initialize(m_Text); }
@@ -546,7 +548,7 @@ public:
 		bool m_SelectInteraction = false;
 		__inline void SelectInteraction() { m_SelectInteraction = true; }
 
-		bool m_EnableNative = false; // You can disable this if you wanna handle it different way...
+		bool m_EnableNative = false; // input dispatch is driven by our pad hook
 		double m_NavigationRepeatDelta = 0.25;
 
 		ImGuiKey m_NavigationKeys[4] =
@@ -623,7 +625,6 @@ public:
 			return ImGuiKey_None;
 		}
 
-		//bool m_CaptureMouse = false;
 	};
 	Input_t Input;
 
@@ -731,9 +732,9 @@ public:
 					m_DrawList->AddRectFilled(m_DrawPos, m_DrawPos + ImVec2(m_FrameWidth, m_FrameHeight), Color.Item);
 
 					ImVec2 m_UnderlinePos(m_DrawPos + ImVec2(floorf(m_FrameWidth * 0.5f), floorf((m_FrameHeight * 0.5f) + (vTextSize.y * 0.75f))));
-					m_DrawList->AddLine(m_UnderlinePos - ImVec2(floorf(vTextSize.x * 0.5f) + 10.f, 0.f), m_UnderlinePos + ImVec2(floorf(vTextSize.x * 0.5f) + 10.f, 0.f), Color.Separator, 2.f);
+					m_DrawList->AddLine(m_UnderlinePos - ImVec2(floorf(vTextSize.x * 0.5f) + Padding, 0.f), m_UnderlinePos + ImVec2(floorf(vTextSize.x * 0.5f) + Padding, 0.f), Color.Separator, 2.f);
 
-					m_ItemName.Draw(m_DrawList, Font.Primary, Font.PrimarySize, vTextPos, nullptr, Color.Break_Text);
+					m_ItemName.Draw(m_DrawList, Font.Primary, BreakSize > 0.f ? BreakSize : Font.PrimarySize, vTextPos, nullptr, Color.Break_Text);
 
 					m_DrawPos.y += m_FrameHeight;
 					continue;
@@ -741,38 +742,16 @@ public:
 
 				bool m_Selected = (Item.m_Selected >= 0 && i == Item.GetSelectable(Item.m_Selected));
 
-				ImVec2 vTextPos(m_DrawPos + ImVec2(10.f, floorf((m_FrameHeight * 0.5f) - (vTextSize.y * IMMENU_TEXT_CENTER_VERTICAL))));
+				ImVec2 vTextPos(m_DrawPos + ImVec2(Padding, floorf((m_FrameHeight * 0.5f) - (vTextSize.y * IMMENU_TEXT_CENTER_VERTICAL))));
 
 				m_DrawList->AddRectFilled(m_DrawPos, m_DrawPos + ImVec2(m_FrameWidth, m_FrameHeight), (m_Selected ? Color.ItemSelected : Color.Item));
 
-				// This is fine, for now...
-				/*if (Input.m_CaptureMouse) {
-					if (ImGui::IsMouseHoveringRect(m_DrawPos, m_DrawPos + ImVec2(m_FrameWidth, m_FrameHeight), false)) {
-						ImVec2& m_MouseDelta = ImGui::GetIO().MouseDelta;
-						if (m_MouseDelta.x != 0.f || m_MouseDelta.y != 0.f)
-						{
-							int m_SelectableItter = Item.GetSelectableCount();
-							while (m_SelectableItter)
-							{
-								--m_SelectableItter;
-								int m_SelectableIndex = Item.GetSelectable(m_SelectableItter);
-								if (m_SelectableIndex == i) {
-									Item.m_Selected = m_SelectableItter;
-									break;
-								}
-							}
-						}
-						if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-							Input.m_SelectInteraction = true;
-						}
-					}
-				}*/
 
 				const float m_ItemNameHorizontalMax = GetItemNameMaxWidth(pItem->m_Type);
 				C_ImMMenuTextMultiColorClip m_ItemNameClip({ 0.f, 0.f }, { vTextPos.x, vTextPos.y, vTextPos.x + m_ItemNameHorizontalMax, vTextPos.y + vTextSize.y });
 				if (m_Selected && vTextSize.x > m_ItemNameHorizontalMax)
 				{
-					ItemNameScroll.Update(m_CurrentTime, m_ItemNameHorizontalMax - vTextSize.x, 0.f, IMMENU_ITEM_NAME_SCROLL_SPEED, IMMENU_ITEM_NAME_SCROLL_WAIT_TIME);
+					ItemNameScroll.Update(m_CurrentTime, m_ItemNameHorizontalMax - vTextSize.x, 0.f, ScrollSpeed, IMMENU_ITEM_NAME_SCROLL_WAIT_TIME);
 					m_ItemNameClip.m_Offset.x += ItemNameScroll.m_Value;
 				}
 
@@ -780,6 +759,7 @@ public:
 				m_ItemName.Draw(m_DrawList, Font.Primary, Font.PrimarySize, vTextPos, &m_ItemNameClip, m_RowTextColor);
 
 				// Right-side Element
+				float m_SwatchSize = 0.f;
 				switch (pItem->m_Type)
 				{
 					default:
@@ -787,7 +767,7 @@ public:
 					case eImMMenuItemType_Section:
 					{
 						ImVec2 vIconSize = Font.CalcTextSize(Font.Icons, IMMENU_ICON_RIGHTARROW, Font.IconsSize);
-						ImVec2 vIconPos(m_DrawPos + ImVec2(m_FrameWidth - 10.f - vIconSize.x, floorf((m_FrameHeight * 0.5f) - (vIconSize.y * 0.5f))));
+						ImVec2 vIconPos(m_DrawPos + ImVec2(m_FrameWidth - Padding - vIconSize.x, floorf((m_FrameHeight * 0.5f) - (vIconSize.y * 0.5f))));
 
 						m_DrawList->AddText(Font.Icons, Font.IconsSize, vIconPos, m_RowTextColor, IMMENU_ICON_RIGHTARROW);
 					}
@@ -795,7 +775,7 @@ public:
 					case eImMMenuItemType_Checkbox:
 					{
 						float m_BoxSize = floorf(m_FrameHeight * 0.25f);
-						ImVec2 m_BoxPos(m_DrawPos + ImVec2(m_FrameWidth - 10.f - m_BoxSize, floorf(m_FrameHeight * 0.5f)));
+						ImVec2 m_BoxPos(m_DrawPos + ImVec2(m_FrameWidth - Padding - m_BoxSize, floorf(m_FrameHeight * 0.5f)));
 
 						m_DrawList->AddRect(m_BoxPos - ImVec2(m_BoxSize, m_BoxSize), m_BoxPos + ImVec2(m_BoxSize, m_BoxSize), Color.ToggleOff, 0.f, 0, 2.f);
 
@@ -812,7 +792,7 @@ public:
 						C_ImMMenuTextMultiColor m_PreviewText = reinterpret_cast<C_ImMMenuItemCombo*>(pItem)->GetPreview();
 
 						ImVec2 vPreviewSize = m_PreviewText.CalcTextSize(Font.Primary, Font.PrimarySize);
-						ImVec2 vPreviewPos(m_DrawPos + ImVec2(m_FrameWidth - 10.f - vPreviewSize.x, floorf((m_FrameHeight * 0.5f) - (vPreviewSize.y * IMMENU_TEXT_CENTER_VERTICAL))));
+						ImVec2 vPreviewPos(m_DrawPos + ImVec2(m_FrameWidth - Padding - m_SwatchSize - vPreviewSize.x, floorf((m_FrameHeight * 0.5f) - (vPreviewSize.y * IMMENU_TEXT_CENTER_VERTICAL))));
 
 						if (m_Selected)
 						{
@@ -822,7 +802,7 @@ public:
 								float m_BoxSize = floorf(m_FrameHeight * 0.25f);
 								m_CheckboxOffset = (m_BoxSize * 2.f) + 5.f;
 
-								ImVec2 m_BoxPos(m_DrawPos + ImVec2(m_FrameWidth - 10.f - m_BoxSize, floorf(m_FrameHeight * 0.5f)));
+								ImVec2 m_BoxPos(m_DrawPos + ImVec2(m_FrameWidth - Padding - m_BoxSize, floorf(m_FrameHeight * 0.5f)));
 
 								m_DrawList->AddRect(m_BoxPos - ImVec2(m_BoxSize, m_BoxSize), m_BoxPos + ImVec2(m_BoxSize, m_BoxSize), IM_COL32_WHITE, 0.f, 0, 2.f);
 
@@ -834,13 +814,13 @@ public:
 							}
 
 							ImVec2 m_IconRightSize = Font.CalcTextSize(Font.Icons, IMMENU_ICON_RIGHTARROW, Font.IconsSize);
-							ImVec2 m_IconRightPos(m_DrawPos + ImVec2(m_FrameWidth - 10.f - m_IconRightSize.x - m_CheckboxOffset, floorf((m_FrameHeight * 0.5f) - (m_IconRightSize.y * 0.5f))));
+							ImVec2 m_IconRightPos(m_DrawPos + ImVec2(m_FrameWidth - Padding - m_IconRightSize.x - m_CheckboxOffset, floorf((m_FrameHeight * 0.5f) - (m_IconRightSize.y * 0.5f))));
 							m_DrawList->AddText(Font.Icons, Font.IconsSize, m_IconRightPos, m_RowTextColor, IMMENU_ICON_RIGHTARROW);
 						
 							vPreviewPos.x = m_IconRightPos.x - vPreviewSize.x - 5.f;
 
 							ImVec2 m_IconLeftSize = Font.CalcTextSize(Font.Icons, IMMENU_ICON_LEFTARROW, Font.IconsSize);
-							ImVec2 m_IconLeftPos(m_IconRightPos - ImVec2(vPreviewSize.x + m_IconLeftSize.x + 10.f, 0.f));
+							ImVec2 m_IconLeftPos(m_IconRightPos - ImVec2(vPreviewSize.x + m_IconLeftSize.x + Padding, 0.f));
 							m_DrawList->AddText(Font.Icons, Font.IconsSize, m_IconLeftPos, m_RowTextColor, IMMENU_ICON_LEFTARROW);
 						}
 
@@ -852,30 +832,41 @@ public:
 					case eImMMenuItemType_Value:
 					{
 						std::string m_PreviewText;
+						ImU32 m_Swatch = 0;
 						if (pItem->m_Type == eImMMenuItemType_Value) {
-							m_PreviewText = reinterpret_cast<C_ImMMenuItemValue*>(pItem)->GetPreview();
+							auto* m_ValueItem = reinterpret_cast<C_ImMMenuItemValue*>(pItem);
+							m_PreviewText = m_ValueItem->GetPreview();
+							m_Swatch = m_ValueItem->m_Swatch;
 						} else {
 							bool m_IsFloat = (pItem->m_Type == eImMMenuItemType_Float);
 							m_PreviewText = (m_IsFloat ? reinterpret_cast<C_ImMMenuItemFloat*>(pItem)->GetPreview() : reinterpret_cast<C_ImMMenuItemInteger*>(pItem)->GetPreview());
 						}
 
 						ImVec2 vPreviewSize = Font.CalcTextSize(Font.Primary, &m_PreviewText[0], Font.PrimarySize);
-						ImVec2 vPreviewPos(m_DrawPos + ImVec2(m_FrameWidth - 10.f - vPreviewSize.x, floorf((m_FrameHeight * 0.5f) - (vPreviewSize.y * IMMENU_TEXT_CENTER_VERTICAL))));
+						m_SwatchSize = m_Swatch ? floorf(m_FrameHeight * 0.5f) : 0.f;
+						ImVec2 vPreviewPos(m_DrawPos + ImVec2(m_FrameWidth - Padding - vPreviewSize.x, floorf((m_FrameHeight * 0.5f) - (vPreviewSize.y * IMMENU_TEXT_CENTER_VERTICAL))));
 
 						if (m_Selected)
 						{
 							ImVec2 m_IconRightSize = Font.CalcTextSize(Font.Icons, IMMENU_ICON_RIGHTARROW, Font.IconsSize);
-							ImVec2 m_IconRightPos(m_DrawPos + ImVec2(m_FrameWidth - 10.f - m_IconRightSize.x, floorf((m_FrameHeight * 0.5f) - (m_IconRightSize.y * 0.5f))));
+							ImVec2 m_IconRightPos(m_DrawPos + ImVec2(m_FrameWidth - Padding - m_SwatchSize - m_IconRightSize.x, floorf((m_FrameHeight * 0.5f) - (m_IconRightSize.y * 0.5f))));
 							m_DrawList->AddText(Font.Icons, Font.IconsSize, m_IconRightPos, m_RowTextColor, IMMENU_ICON_RIGHTARROW);
 
 							vPreviewPos.x = m_IconRightPos.x - vPreviewSize.x - 5.f;
 
 							ImVec2 m_IconLeftSize = Font.CalcTextSize(Font.Icons, IMMENU_ICON_LEFTARROW, Font.IconsSize);
-							ImVec2 m_IconLeftPos(m_IconRightPos - ImVec2(vPreviewSize.x + m_IconLeftSize.x + 10.f, 0.f));
+							ImVec2 m_IconLeftPos(m_IconRightPos - ImVec2(vPreviewSize.x + m_IconLeftSize.x + Padding, 0.f));
 							m_DrawList->AddText(Font.Icons, Font.IconsSize, m_IconLeftPos, m_RowTextColor, IMMENU_ICON_LEFTARROW);
 						}
 
 						m_DrawList->AddText(Font.Primary, Font.PrimarySize, vPreviewPos, m_RowTextColor, &m_PreviewText[0]);
+						if (m_Swatch) {
+							ImVec2 m_SwatchCentre(m_DrawPos.x + m_FrameWidth - Padding - m_SwatchSize * 0.5f,
+							                      m_DrawPos.y + m_FrameHeight * 0.5f);
+							m_DrawList->AddRectFilled(m_SwatchCentre - ImVec2(m_SwatchSize * 0.5f, m_SwatchSize * 0.5f),
+							                          m_SwatchCentre + ImVec2(m_SwatchSize * 0.5f, m_SwatchSize * 0.5f),
+							                          m_Swatch, 2.f);
+						}
 					}
 					break;
 					case eImMMenuItemType_Keybind:
@@ -899,7 +890,7 @@ public:
 						ImFormatStringToTempBuffer(&szFormat, 0, "< %s >", szKeyName);
 
 						ImVec2 vKeySize = Font.CalcTextSize(Font.Primary, szFormat, Font.PrimarySize);
-						ImVec2 vKeyPos(m_DrawPos + ImVec2(m_FrameWidth - 10.f - vKeySize.x, floorf((m_FrameHeight * 0.5f) - (vKeySize.y * IMMENU_TEXT_CENTER_VERTICAL))));
+						ImVec2 vKeyPos(m_DrawPos + ImVec2(m_FrameWidth - Padding - vKeySize.x, floorf((m_FrameHeight * 0.5f) - (vKeySize.y * IMMENU_TEXT_CENTER_VERTICAL))));
 
 						m_DrawList->AddText(Font.Primary, Font.PrimarySize, vKeyPos, m_RowTextColor, szFormat);
 					}
@@ -921,7 +912,7 @@ public:
 						}
 
 						ImVec2 m_TextValueSize = Font.CalcTextSize(Font.Primary, &m_TextValue[0], Font.PrimarySize);
-						ImVec2 m_TextValuePos(m_DrawPos + ImVec2(m_FrameWidth - 10.f - m_TextValueSize.x, floorf((m_FrameHeight * 0.5f) - (m_TextValueSize.y * IMMENU_TEXT_CENTER_VERTICAL))));
+						ImVec2 m_TextValuePos(m_DrawPos + ImVec2(m_FrameWidth - Padding - m_TextValueSize.x, floorf((m_FrameHeight * 0.5f) - (m_TextValueSize.y * IMMENU_TEXT_CENTER_VERTICAL))));
 
 						m_DrawList->AddText(Font.Primary, Font.PrimarySize, m_TextValuePos, m_RowTextColor, &m_TextValue[0]);
 					}
@@ -941,7 +932,7 @@ public:
 			{
 				std::string m_Text = Item.GetSelectOfCountString();
 				ImVec2 vTextSize = Font.CalcTextSize(Font.Primary, &m_Text[0], Font.PrimarySize);
-				ImVec2 vTextPos(m_DrawPos + ImVec2(10.f, floorf((m_FooterHeight * 0.5f) - (vTextSize.y * IMMENU_TEXT_CENTER_VERTICAL))));
+				ImVec2 vTextPos(m_DrawPos + ImVec2(Padding, floorf((m_FooterHeight * 0.5f) - (vTextSize.y * IMMENU_TEXT_CENTER_VERTICAL))));
 				m_DrawList->AddText(Font.Primary, Font.PrimarySize, vTextPos, Color.Counter, &m_Text[0]);
 			}
 
@@ -956,7 +947,7 @@ public:
 			if (m_FooterText.GetCount())
 			{
 				ImVec2 vTextSize = m_FooterText.CalcTextSize(Font.Primary, Font.PrimarySize);
-				ImVec2 vTextPos(m_DrawPos + ImVec2(m_FrameWidth - 10.f - vTextSize.x, floorf((m_FooterHeight * 0.5f) - (vTextSize.y * IMMENU_TEXT_CENTER_VERTICAL))));
+				ImVec2 vTextPos(m_DrawPos + ImVec2(m_FrameWidth - Padding - vTextSize.x, floorf((m_FooterHeight * 0.5f) - (vTextSize.y * IMMENU_TEXT_CENTER_VERTICAL))));
 				m_FooterText.Draw(m_DrawList, Font.Primary, Font.PrimarySize, vTextPos);
 			}
 
@@ -971,16 +962,19 @@ public:
 			{
 				C_ImMMenuTextMultiColor m_ItemDescription = pItem->GetDescription();
 
-				m_DrawPos.y += 5.f;
-
-				ImVec2 vTextSize			= m_ItemDescription.CalcTextSize(Font.Primary, Font.PrimarySize);
-				float fDescriptionHeight	= DescriptionHeight > 0.f ? DescriptionHeight : floorf(vTextSize.y * 0.85f) + 10.f;
+				// The tip panel sits directly on the footer and grows to fit
+				// its text instead of leaving a gap and clipping the last line.
+				const float descFont = DescriptionSize > 0.f ? DescriptionSize : floorf(Font.PrimarySize * 0.85f);
+				ImVec2 vTextSize		= m_ItemDescription.CalcTextSize(Font.Primary, descFont);
+				float fDescriptionHeight = DescriptionHeight > 0.f
+					? std::max(DescriptionHeight, vTextSize.y + Padding * 2.f)
+					: vTextSize.y + Padding * 2.f;
 
 				m_DrawList->AddRectFilled(m_DrawPos, m_DrawPos + ImVec2(m_FrameWidth, fDescriptionHeight), Color.Description);
 				m_DrawList->AddLine(m_DrawPos, m_DrawPos + ImVec2(m_FrameWidth, 0.f), Color.Primary, 3.f);
 
-				ImVec2 vTextPos(m_DrawPos + ImVec2(10.f, 8.f));
-				m_ItemDescription.Draw(m_DrawList, Font.Primary, floorf(Font.PrimarySize * 0.85f), vTextPos, nullptr, Color.Description_Text);
+				ImVec2 vTextPos(m_DrawPos + ImVec2(Padding, floorf((fDescriptionHeight - vTextSize.y) * 0.5f)));
+				m_ItemDescription.Draw(m_DrawList, Font.Primary, descFont, vTextPos, nullptr, Color.Description_Text);
 
 				m_DrawPos.y += fDescriptionHeight;
 			}
@@ -995,9 +989,9 @@ public:
 
 				m_DrawList->AddRectFilled(m_DrawPos, m_DrawPos + m_PopupSize, Color.Item);
 
-				pInputText->GetPopupText().Draw(m_DrawList, Font.Primary, Font.PrimarySize, m_DrawPos + ImVec2(10.f, 10.f));
+				pInputText->GetPopupText().Draw(m_DrawList, Font.Primary, Font.PrimarySize, m_DrawPos + ImVec2(Padding, Padding));
 
-				ImRect m_InputFieldBB(m_DrawPos + ImVec2(10.f, Font.PrimarySize + 15.f), m_DrawPos + m_PopupSize - ImVec2(10.f, 10.f));
+				ImRect m_InputFieldBB(m_DrawPos + ImVec2(Padding, Font.PrimarySize + 15.f), m_DrawPos + m_PopupSize - ImVec2(Padding, Padding));
 				m_DrawList->AddRectFilled(m_InputFieldBB.Min, m_InputFieldBB.Max, IM_COL32(0, 0, 0, 255));
 				m_DrawList->AddRect(m_InputFieldBB.Min, m_InputFieldBB.Max, IM_COL32(50, 50, 50, 255), 0.f, 0, 2.f);
 
@@ -1012,7 +1006,7 @@ public:
 				{
 					ImGui::SetCursorPos(ImVec2(0.f, 0.f));
 					ImGui::SetKeyboardFocusHere();
-					ImGui::SetNextItemWidth(m_InputFieldBB.Max.x - m_InputFieldBB.Min.x - 10.f);
+					ImGui::SetNextItemWidth(m_InputFieldBB.Max.x - m_InputFieldBB.Min.x - Padding);
 					ImGui::InputText("###InputText", &Item.m_TextInputBuffer[0], pInputText->m_BufferSize, pInputText->m_Flags);
 					ImGui::End();
 				}

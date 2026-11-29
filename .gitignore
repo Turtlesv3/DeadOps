@@ -19,11 +19,10 @@ ORBIS_Release/
 *.a
 # Prebuilt libraries the project links against are required for a fresh clone.
 !source/vendor/lib/*.a
-# Rebuildable from vendored projects - build with tools\\build_vendor.bat
+# Rebuildable from vendored projects - build with tools/build_vendor.bat
 source/vendor/lib/liborbisrender.a
 source/vendor/lib/liborbisutil.a
 source/vendor/lib/libMinhook.a
-source/vendor/lib/fmtlib.a
 *.tlog
 *.lastbuildstate
 *.FileListAbsolute.txt
@@ -55,3 +54,17 @@ source/tools/upload_local.conf
 # OS cruft
 Thumbs.db
 .DS_Store
+
+# Stray toolchain and RE artifacts outside build folders
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.asm
+*.idb
+*.dmp
+*.dump
+
+# Generated headers (prebuild only)
+source/core/embedded_assets.hpp
+source/core/build_info.hpp

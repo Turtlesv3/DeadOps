@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 // ImGui-based on-screen menu for DeadOps, built on liborbisrender.
-// Renders a tabbed window (Scripts / Config / Info) via a flip hook so it works
+// Renders the ImGuiMMenu window (Scripts / Session / Tools / Config) via a flip hook
 // in T6 MP/ZM/SP and T7. While visible, the overlay owns controller input.
 
 struct ImFont;
@@ -24,10 +24,8 @@ struct OverlayConfig {
     float posX, posY;
     float width, height;    // window size
     float fontSize;
-    int fontFace;           // index into preloaded fonts (0 = default)
+    int fontFace;           // index into preloaded fonts (1 = embedded Metrophobic)
     float opacity;          // window transparency 0.2 - 1.0
-    int accentHue;          // 0-359 degrees for the accent color
-    bool rainbow;           // cycle the accent hue continuously
     int repeatDelayMs;      // hold-to-repeat initial delay
     int repeatRateMs;       // hold-to-repeat interval
     int fov;                // desired field of view (40-130), applied to cg_fov
@@ -38,6 +36,7 @@ struct OverlayConfig {
     OpenBind openBind;      // combo that opens the menu from gameplay
     bool allowAnalog;       // pass analog sticks/triggers to the game while menu is open
     bool modernMenu;        // use the tabbed ImGui layout
+    bool infoOverlay;       // persistent lobby info panel
     uint64_t cbufRva;       // Cbuf_AddText offset from module base (T6 ZM: 0x368880)
 };
 
@@ -76,7 +75,6 @@ void handlePadInput(uint32_t buttons, uint32_t prev, int touchNum);
 // Number of adjustable options.
 int configOptionCount();
 // Index of the RESET row (no left/right affordance).
-int configResetIndex();
 // e.g. "Font size", "Window X", "T7 delay", "Enabled".
 void configOptionName(int i, char* out, int cap);
 // Current value as a string, e.g. "20" / "8000 ms" / "ON".
@@ -89,6 +87,11 @@ bool configOptionSliderUnlocked(int i, ConfigSlider* out);
 void configOptionSetValueUnlocked(int i, float value);
 // Reset without taking g_uiStateLock (render-thread menu path).
 void configResetUnlocked();
+
+// True for the boolean config rows; the pointer is render-thread owned.
+bool* configOptionTogglePtr(int i);
+// Persist a boolean config row (does not save the file itself).
+void configOptionToggleSet(int i, bool on);
 
 // Adjust option i by delta (-1 / +1). Applies live where possible.
 void configOptionAdjust(int i, int delta);

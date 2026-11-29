@@ -293,9 +293,10 @@ class C_ImMMenuItemValue : public C_ImMMenuItem
 {
 public:
 	std::string m_Value;
+	ImU32 m_Swatch = 0; // optional colour preview drawn at the row's right edge
 
-	C_ImMMenuItemValue(const char* p_Name, const char* p_Value)
-		: C_ImMMenuItem(eImMMenuItemType_Value, p_Name), m_Value(p_Value) { }
+	C_ImMMenuItemValue(const char* p_Name, const char* p_Value, ImU32 p_Swatch = 0)
+		: C_ImMMenuItem(eImMMenuItemType_Value, p_Name), m_Value(p_Value), m_Swatch(p_Swatch) { }
 
 	std::string GetPreview() const { return m_Value; }
 };

@@ -1,12 +1,12 @@
 #pragma once
 
 // Bridge between DeadOps' input/config/palette state and the ImGuiMMenu
-// popup renderer. ImMMenu owns only the rendering; all actions and navigation
-// still come from deadops_ui::consumeInput().
+// popup renderer. Actions and navigation are pumped from DeadOps' atomic
+// pad edges in pumpMenuInput().
 
 #include "menu.hpp"
+#include "options.hpp"
 #include "imgm/Include.hpp"
-#include "aera_gui.hpp"
 
 #include <source/renderer/imgui/imgui_internal.h>
 
@@ -25,8 +25,14 @@ namespace imgm {
 static C_ImMMenu g_menu;
 
 inline void initialize() {
-    // Reuse DeadOps' embedded faces instead of baking more into the 4 MB atlas.
-    g_menu.Input.m_EnableNative = false; // gamepad comes from consumeInput()
+    // The base loads its own compressed faces at native 16/16/32px. Scaling a
+    // 13px face up was what made the menu text look soft.
+    static bool initialized = false;
+    if (!initialized) {
+        initialized = true;
+        g_menu.Initialize();
+    }
+    g_menu.Input.m_EnableNative = false; // gamepad comes from the pad hook
     // Square is ImGui's NavGamepadMenu. Holding it opens ImGui's built-in
     // windowing overlay (focus/move/resize hints) - not a DeadOps menu.
     if (ImGuiContext* ctx = ImGui::GetCurrentContext())
@@ -53,24 +59,25 @@ inline void applyLayout() {
     const auto& s = g_guiStyle;
     const float width = std::clamp(s.width, 0.10f, 0.90f);
 
-    const float bodyPx = 13.f * s.fontBody * 3.60f * g_fontScale;
-    const float titlePx = 13.f * s.fontTitle * 3.60f * g_fontScale;
-    // The DeadOps fontAt() bridge returned null on console even though the
-    // atlas has three faces. Use the live ImGui default face directly.
-    ImFont* fallback = ImGui::GetIO().FontDefault;
-    g_menu.Font.Icons = fallback;
-    g_menu.Font.Primary = fallback;
-    g_menu.Font.Header = fallback;
+    // Native base raster sizes; config multipliers keep their defaults at
+    // 16px body / 32px header, so text stays crisp instead of being upscaled.
+    const float bodyPx = 16.f * (s.fontBody / 0.34f);
+    const float titlePx = 32.f * (s.fontTitle / 0.68f);
     if (!g_menu.Font.AllLoaded()) return;
     g_menu.Font.IconsSize = bodyPx;
     g_menu.Font.PrimarySize = bodyPx;
     g_menu.Font.HeaderSize = titlePx;
+    g_menu.BreakSize = 16.f * (s.fontBreak / 0.35f);
+    g_menu.DescriptionSize = 16.f * (s.fontDescription / 0.30f);
+    g_menu.Padding = 10.f * s.padding / 2.1f;
+    // Config 12 reproduces the base default of 100.
+    g_menu.ScrollSpeed = s.scrollSpeed * (IMMENU_ITEM_NAME_SCROLL_SPEED / 12.f);
     g_activeFont = g_menu.Font.Primary;
 
     g_menu.TitleHeight = disp.y * s.subtitleSize;
     g_menu.RowHeight = disp.y * s.optionSize;
-    g_menu.FooterHeight = disp.y * s.footerSize;
-    g_menu.DescriptionHeight = disp.y * s.descriptionHeight;
+    g_menu.FooterHeight = std::max(disp.y * s.footerSize, bodyPx * 2.8f);
+    g_menu.DescriptionHeight = std::max(disp.y * s.descriptionHeight, g_menu.DescriptionSize * 1.6f);
 
     const float panelPx = disp.x * width;
     const float headerH = disp.y * s.headerSize;
@@ -117,9 +124,9 @@ class ImmmActionValue : public C_ImMMenuItemValue {
 public:
     std::function<void()> onEnter;
     std::function<void(int)> onSide;
-    ImmmActionValue(const char* name, const char* value,
+    ImmmActionValue(const char* name, const char* value, ImU32 swatch,
                     std::function<void()> enter, std::function<void(int)> side)
-        : C_ImMMenuItemValue(name, value), onEnter(std::move(enter)), onSide(std::move(side)) {}
+        : C_ImMMenuItemValue(name, value, swatch), onEnter(std::move(enter)), onSide(std::move(side)) {}
     void Interaction() override { if (onEnter) onEnter(); }
     bool SideInteraction(int dir) override { if (onSide) onSide(dir); return true; }
 };
@@ -130,6 +137,61 @@ public:
     ImmmActionCheckbox(const char* name, bool* value, std::function<void()> enter)
         : C_ImMMenuItemCheckbox(name, value), onEnter(std::move(enter)) {}
     void Interaction() override { if (onEnter) onEnter(); }
+};
+
+// Native base item types, driven by our option callbacks. The proxy values
+// are only what the base renderer formats; every change goes back through the
+// owning option, so config/actions stay single-sourced.
+class ImmmActionFloat : public C_ImMMenuItemFloat {
+public:
+    inline static float s_dummy = 0.f;
+    float proxy;
+    NumberOption<float>* opt;
+    ImmmActionFloat(NumberOption<float>* o, const char* name, const char* fmt)
+        : C_ImMMenuItemFloat(name, &s_dummy, o->minValue(), o->maxValue(),
+                             o->stepValue(), true, fmt),
+          proxy(o->value()), opt(o) { m_Value = &proxy; }
+    void Interaction() override { opt->action(eActionType::Enter); proxy = opt->value(); }
+    bool SideInteraction(int dir) override {
+        opt->action(dir < 0 ? eActionType::Left : eActionType::Right);
+        proxy = opt->value(); return true;
+    }
+};
+
+class ImmmActionInteger : public C_ImMMenuItemInteger {
+public:
+    inline static int s_dummy = 0;
+    int proxy;
+    NumberOption<int>* opt;
+    ImmmActionInteger(NumberOption<int>* o, const char* name)
+        : C_ImMMenuItemInteger(name, &s_dummy, o->minValue(), o->maxValue(), 1, true),
+          proxy(o->value()), opt(o) { m_Value = &proxy; }
+    void Interaction() override { opt->action(eActionType::Enter); proxy = opt->value(); }
+    bool SideInteraction(int dir) override {
+        opt->action(dir < 0 ? eActionType::Left : eActionType::Right);
+        proxy = opt->value(); return true;
+    }
+};
+
+class ImmmActionCombo : public C_ImMMenuItemCombo {
+public:
+    inline static int s_dummy = 0;
+    inline static const char* s_dummyItems[1] = { "" };
+    int proxy = 0;
+    abstractOption* opt;
+    ImmmActionCombo(const char* name, abstractOption* o)
+        : C_ImMMenuItemCombo(name, &s_dummy, s_dummyItems, 1, false), opt(o) {
+        m_Value = &proxy;
+        m_NumItems = 2;
+        m_Clamp = false;
+        refresh();
+    }
+    void refresh() { m_Preview = opt->valueText(); }
+    void Interaction() override { opt->action(eActionType::Enter); refresh(); }
+    bool SideInteraction(int dir) override {
+        opt->action(dir < 0 ? eActionType::Left : eActionType::Right);
+        refresh(); return true;
+    }
 };
 
 class ImmmActionSection : public C_ImMMenuItem {
@@ -200,6 +262,27 @@ inline void addRows() {
                 items.AddNewItem(new ImmmActionSection(
                     name.c_str(), [opt] { opt->action(eActionType::Enter); }));
                 break;
+            case eOptionTypes::Number: {
+                auto* number = dynamic_cast<NumberOption<float>*>(opt.get());
+                auto* integer = dynamic_cast<NumberOption<int>*>(opt.get());
+                if (number) {
+                    items.AddNewItem(new ImmmActionFloat(number, name.c_str(), "%g"));
+                } else if (integer) {
+                    items.AddNewItem(new ImmmActionInteger(integer, name.c_str()));
+                } else {
+                    const std::string value = opt->valueText();
+                    items.AddNewItem(new ImmmActionValue(
+                        name.c_str(), value.c_str(), 0,
+                        [opt] { opt->action(eActionType::Enter); },
+                        [opt](int dir) {
+                            opt->action(dir < 0 ? eActionType::Left : eActionType::Right);
+                        }));
+                }
+                break;
+            }
+            case eOptionTypes::Vector:
+                items.AddNewItem(new ImmmActionCombo(name.c_str(), opt.get()));
+                break;
             case eOptionTypes::Toggle: {
                 bool* value = opt->toggleValuePtr();
                 if (value) {
@@ -207,14 +290,17 @@ inline void addRows() {
                         name.c_str(), value, [opt] { opt->action(eActionType::Enter); }));
                 } else {
                     items.AddNewItem(new ImmmActionValue(
-                        name.c_str(), "", [opt] { opt->action(eActionType::Enter); }, nullptr));
+                        name.c_str(), "", 0, [opt] { opt->action(eActionType::Enter); }, nullptr));
                 }
                 break;
             }
             default: {
                 const std::string value = opt->valueText();
+                const ImU32 swatch = name == "Save colors"
+                    ? deadops_ui::paletteColor((deadops_ui::ColorRole)deadops_ui::g_colorSlot).pack()
+                    : 0;
                 items.AddNewItem(new ImmmActionValue(
-                    name.c_str(), value.c_str(),
+                    name.c_str(), value.c_str(), swatch,
                     [opt] { opt->action(eActionType::Enter); },
                     [opt](int dir) {
                         opt->action(dir < 0 ? eActionType::Left : eActionType::Right);
@@ -276,14 +362,20 @@ inline const char* runtimeLabel() {
 }
 
 inline void draw() {
-    deadops_ui::tickUIState(false); // ImMMenu owns navigation now
+    deadops_ui::tickUIState(); // ImMMenu owns navigation now
     // Re-scan the script folders while the menu is open so new/edited .gsc
     // files show up without a plugin reload.
     if (g_open) {
         static uint64_t s_nextRefreshUs = 0;
         const uint64_t now = sceKernelGetProcessTime();
         if (now >= s_nextRefreshUs) {
+            static int lastCount = -1;
             menu::refresh();
+            const int count = menu::overlayCount();
+            if (count != lastCount) {
+                lastCount = count;
+                g_rebuildPending = true; // make buildScripts() re-read the folder
+            }
             s_nextRefreshUs = now + 1000000ULL;
         }
     }
@@ -307,7 +399,8 @@ inline void draw() {
                     (void*)io.FontDefault, (int)io.Fonts->Fonts.Size, (int)g_open);
         }
         g_menuVisible = false;
-        return; // never fall back to the legacy Aera design
+        drawToastsSafe();
+        return; // never fall back to a second renderer
     }
 
     applyPalette();
@@ -321,8 +414,8 @@ inline void draw() {
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
     const ImVec2 lo(g_menu.m_Pos.x * disp.x, g_menu.m_Pos.y * disp.y);
     const ImVec2 hi(lo.x + g_menu.m_FrameWidth, disp.y);
-    ImDrawList* fg = ImGui::GetForegroundDrawList();
-    fg->PushClipRect(lo, hi, true);
+    ImDrawList* menuDl = ImGui::GetBackgroundDrawList();
+    menuDl->PushClipRect(lo, hi, true);
 
     g_menu.Begin();
     addRows();
@@ -340,7 +433,7 @@ inline void draw() {
     g_menu.End();
     syncSelectionFromBase();
 
-    fg->PopClipRect();
+    menuDl->PopClipRect();
     publishMenuBounds(lo.y);
     drawToastsSafe();
 }
