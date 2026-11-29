@@ -3,6 +3,7 @@
 #include "headers.hpp"
 #include "../platform/goldhen.h"
 #include "config.hpp"
+#include "game_memory.hpp"
 
 #include <atomic>
 #include <cstring>
@@ -75,16 +76,6 @@ constexpr size_t kKickLengths[] = {16, 24, 24, 16};
 static std::atomic<bool> g_active{false};
 static std::atomic<bool> g_ready{false};
 
-static bool readMem(uint64_t addr, void* out, size_t len) {
-    if (!addr || !out || !len || len > 0xFFFFFFFFu) return false;
-    return gh_read(out, addr, (uint32_t)len) == 0;
-}
-
-static bool writeMem(uint64_t addr, const void* data, size_t len) {
-    if (!addr || !data || !len || len > 0xFFFFFFFFu) return false;
-    return gh_write(const_cast<void*>(data), addr, (uint32_t)len) == 0;
-}
-
 static void resolve() {
     if (g_ready.load()) return;
     uint64_t base = getBaseAddress();
@@ -92,10 +83,10 @@ static void resolve() {
     int resolved = 0;
     for (auto& e : g_entries) {
         uint64_t dvar = 0;
-        if (!readMem(base + e.globalVa, &dvar, 8) || !dvar) continue;
+        if (!gm::read(base + e.globalVa, &dvar, 8) || !dvar) continue;
         if (dvar < 0x10000ull || dvar >= 0x800000000000ull) continue;
         float cur = 0;
-        if (!readMem(dvar + 0x28, &cur, 4)) continue;
+        if (!gm::read(dvar + 0x28, &cur, 4)) continue;
         e.dvar = dvar;
         e.saved = cur;
         ++resolved;
@@ -109,22 +100,22 @@ static void zeroKick() {
     uint64_t base = getBaseAddress();
     if (!base) return;
     uint64_t clients = 0;
-    if (!readMem(base + kClientArrayGlobal, &clients, 8)) return;
+    if (!gm::read(base + kClientArrayGlobal, &clients, 8)) return;
     if (clients < 0x10000ull || clients >= 0x800000000000ull) return;
     static const uint8_t zeros[40] = {};
     for (int i = 0; i < 4; ++i) {
         uint64_t c = clients + (uint64_t)i * 570368ULL;
         for (size_t k = 0; k < 3; ++k)
-            writeMem(c + kKickOffsets[k], zeros, kKickLengths[k]);
+            gm::write(c + kKickOffsets[k], zeros, kKickLengths[k]);
 
         // Engine spread override: value 1 (minimum legal) + mode 2.
         uint64_t sc = base + kServerClients + (uint64_t)i * kServerStride;
         uint64_t player = 0;
-        if (readMem(sc + kPlayerPtrOffset, &player, 8) &&
+        if (gm::read(sc + kPlayerPtrOffset, &player, 8) &&
             player >= 0x10000ull && player < 0x800000000000ull) {
             uint32_t spread = 1, mode = 2;
-            writeMem(player + 0x1E8, &spread, 4);
-            writeMem(player + 0x1EC, &mode, 4);
+            gm::write(player + 0x1E8, &spread, 4);
+            gm::write(player + 0x1EC, &mode, 4);
         }
 
         // Opt-in: the weapon-def pointers were found in one live snapshot but
@@ -132,10 +123,10 @@ static void zeroKick() {
         if (config::boolean("general", "weapon_def_zero", false)) {
             for (uint64_t wo : kWeaponPtrOffsets) {
                 uint64_t wdef = 0;
-                if (!readMem(c + wo, &wdef, 8)) continue;
+                if (!gm::read(c + wo, &wdef, 8)) continue;
                 if (wdef < 0x10000ull || wdef >= 0x800000000000ull) continue;
                 for (auto& range : kWeaponFieldRanges)
-                    writeMem(wdef + range[0], zeros, range[1]);
+                    gm::write(wdef + range[0], zeros, range[1]);
             }
         }
     }
@@ -146,7 +137,7 @@ static void apply(bool enable) {
     if (!g_ready.load()) return;
     for (auto& e : g_entries) {
         float v = enable ? e.target : e.saved;
-        writeMem(e.dvar + 0x28, &v, 4);
+        gm::write(e.dvar + 0x28, &v, 4);
     }
     if (enable) zeroKick();
 }
@@ -174,8 +165,8 @@ void enforce() {
     if (!g_active.load() || !g_ready.load()) return;
     for (auto& e : g_entries) {
         float cur = 0;
-        if (readMem(e.dvar + 0x28, &cur, 4) && cur != e.target)
-            writeMem(e.dvar + 0x28, &e.target, 4);
+        if (gm::read(e.dvar + 0x28, &cur, 4) && cur != e.target)
+            gm::write(e.dvar + 0x28, &e.target, 4);
     }
     zeroKick();
 }

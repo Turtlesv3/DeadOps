@@ -4,6 +4,7 @@
 #include "../platform/goldhen.h"
 #include "../games/t6/console.hpp"
 #include "config.hpp"
+#include "game_memory.hpp"
 
 namespace lobby {
 namespace {
@@ -19,50 +20,31 @@ constexpr uint64_t kGlobals[] = {
 constexpr int kCount = (int)(sizeof(kGlobals) / sizeof(kGlobals[0]));
 static int g_target = 8;
 
-static bool readMem(uint64_t addr, void* out, size_t len) {
-    if (!addr || !out || !len || len > 0xFFFFFFFFu) return false;
-    return gh_read(out, addr, (uint32_t)len) == 0;
-}
-
-static bool writeMem(uint64_t addr, const void* data, size_t len) {
-    if (!addr || !data || !len || len > 0xFFFFFFFFu) return false;
-    return gh_write(const_cast<void*>(data), addr, (uint32_t)len) == 0;
-}
-
-static uint64_t dvarFor(uint64_t va) {
-    uint64_t base = getBaseAddress();
-    if (!base) return 0;
-    uint64_t dvar = 0;
-    if (!readMem(base + va, &dvar, 8)) return 0;
-    if (dvar < 0x10000ull || dvar >= 0x800000000000ull) return 0;
-    return dvar;
-}
-
 static int clampSize(int n) { return n < 1 ? 1 : (n > 18 ? 18 : n); }
 
 } // namespace
 
 bool available() {
     int found = 0;
-    for (uint64_t va : kGlobals) if (dvarFor(va)) ++found;
+    for (uint64_t va : kGlobals) if (gm::dvarAt(va)) ++found;
     return found == kCount;
 }
 
 int size() {
-    uint64_t dvar = dvarFor(kGlobals[0]);
+    uint64_t dvar = gm::dvarAt(kGlobals[0]);
     int v = 0;
-    if (dvar && readMem(dvar + 0x28, &v, 4)) return clampSize(v);
+    if (dvar && gm::read(dvar + 0x28, &v, 4)) return clampSize(v);
     return g_target;
 }
 
 void enforce() {
     for (uint64_t va : kGlobals) {
-        uint64_t dvar = dvarFor(va);
+        uint64_t dvar = gm::dvarAt(va);
         if (!dvar) continue;
         uint32_t cur = 0;
-        if (readMem(dvar + 0x28, &cur, 4) && (int)cur != g_target) {
+        if (gm::read(dvar + 0x28, &cur, 4) && (int)cur != g_target) {
             uint32_t want = (uint32_t)g_target;
-            writeMem(dvar + 0x28, &want, 4);
+            gm::write(dvar + 0x28, &want, 4);
         }
     }
 }

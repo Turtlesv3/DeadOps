@@ -2,6 +2,7 @@
 #include "definitions.hpp"
 #include "headers.hpp"
 #include "../platform/goldhen.h"
+#include "game_memory.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -18,36 +19,19 @@ constexpr uint64_t kModeGlobalVa    = 0x10AE438ULL; // party_gametype
 
 static Info g_info;
 
-static uint64_t globalAddress(uint64_t va) {
-    uint64_t base = getBaseAddress();
-    if (!base) return 0;
-    return base + va;
-}
-
 static bool networkTarget() {
     return g_game && (g_game->id == T6_ZM || g_game->id == T6_MP || isIw7());
 }
 
-static bool read(uint64_t addr, void* out, size_t len) {
-    if (!addr || !out || !len || len > 0xFFFFFFFFu) return false;
-    return gh_read(out, addr, (uint32_t)len) == 0;
-}
-
-static uint64_t dvarFrom(uint64_t va) {
-    uint64_t dvar = 0;
-    if (!read(globalAddress(va), &dvar, 8)) return 0;
-    if (dvar < 0x10000ull || dvar >= 0x800000000000ull) return 0;
-    return dvar;
-}
-
 static void readString(uint64_t va, char* dst, size_t cap) {
     dst[0] = '\0';
-    uint64_t dvar = dvarFrom(va);
+    uint64_t dvar = gm::dvarAt(va);
     if (!dvar) return;
     uint64_t str = 0;
-    if (!read(dvar + 0x28, &str, 8) || str < 0x10000ull || str >= 0x800000000000ull) return;
+    if (!gm::read(dvar + 0x28, &str, 8) ||
+        str < 0x10000ull || str >= 0x800000000000ull) return;
     char raw[128];
-    if (!read(str, raw, sizeof(raw))) return;
+    if (!gm::read(str, raw, sizeof(raw))) return;
     raw[sizeof(raw) - 1] = '\0';
     size_t n = 0;
     for (; n + 1 < cap && raw[n]; ++n)
@@ -56,10 +40,10 @@ static void readString(uint64_t va, char* dst, size_t cap) {
 }
 
 static void readInt(uint64_t va, int* out) {
-    uint64_t dvar = dvarFrom(va);
+    uint64_t dvar = gm::dvarAt(va);
     if (!dvar) return;
     uint32_t v = 0;
-    if (read(dvar + 0x28, &v, 4)) *out = (int)v;
+    if (gm::read(dvar + 0x28, &v, 4)) *out = (int)v;
 }
 
 } // namespace
@@ -81,10 +65,10 @@ void refresh() {
 
 uint64_t hostNamePointer() {
     if (!networkTarget()) return 0;
-    uint64_t dvar = dvarFrom(kHostnameGlobalVa);
+    uint64_t dvar = gm::dvarAt(kHostnameGlobalVa);
     if (!dvar) return 0;
     uint64_t str = 0;
-    if (!read(dvar + 0x28, &str, 8)) return 0;
+    if (!gm::read(dvar + 0x28, &str, 8)) return 0;
     if (str < 0x10000ull || str >= 0x800000000000ull) return 0;
     return str;
 }

@@ -4,6 +4,7 @@
 #include "gsc_compile.hpp"
 
 #include <cstdlib>
+#include <new>
 #include <mutex>
 #include <cstring>
 
@@ -48,19 +49,36 @@ extern "C" const void* GSC_CompileT6(const char* name, const void* src, size_t s
     // asset detour and the UI eager-validation path call this concurrently.
     std::lock_guard<std::mutex> guard(g_compileLock);
 
+    const char* stage = "setup";
     try
     {
+        // Parsing dom.gsc (~10k statements) needs the largest contiguous heap
+        // block of the batch. The shared context still holds the previous
+        // script's AST and its 1 MB assembler writer; drop both before a big
+        // parse so the AST allocator gets that block back.
+        if (srcLen > 200000 && g_ctx)
+        {
+            g_ctx.reset();
+            g_out.clear();
+            g_out.shrink_to_fit();
+        }
+
         auto& ctx = ensure_context();
 
         auto const* bytes = static_cast<std::uint8_t const*>(src);
+        stage = "source copy";
         auto data = std::vector<std::uint8_t>{ bytes, bytes + srcLen };
 
         auto path = std::string{ name };
 
+        stage = "parse/AST";
         ctx.compiler().compile(path, data);
+        stage = "assembly output";
         auto assembly = ctx.compiler().output();
+        stage = "assemble";
         ctx.assembler().assemble(path, assembly);
 
+        stage = "script output";
         g_out = ctx.assembler().output();
 
         if (g_out.empty())
@@ -83,6 +101,10 @@ extern "C" const void* GSC_CompileT6(const char* name, const void* src, size_t s
             *outLen = g_out.size();
 
         return result;
+    }
+    catch (std::bad_alloc const&)
+    {
+        t_error = std::string("bad allocation during ") + stage;
     }
     catch (std::exception const& e)
     {

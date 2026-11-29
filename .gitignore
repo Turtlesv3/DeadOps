@@ -64,3 +64,7 @@ Thumbs.db
 *.idb
 *.dmp
 *.dump
+
+# Generated headers (prebuild only)
+source/core/embedded_assets.hpp
+source/core/build_info.hpp
