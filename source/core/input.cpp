@@ -555,14 +555,19 @@ static void injectSelected() {
 
                 // A file with the compiled GSC magic goes in as-is. A text
                 // source is validated now, then compiled by the detour when
-                // the game requests that asset.
+                // the game requests that asset. Failed validation must NOT be
+                // enabled: the detour would retry that compile on the game's
+                // asset thread and that retry is what killed the session.
+                bool ok = false;
                 if (isCompiledGsc(path)) {
+                    ok = true;
                     ++okCount;
                     ++precompiled;
                     menuLog("  %s -> PRECOMPILED", base);
                 } else {
                     char status[256];
                     if (compileSourceNow(path, base, status, sizeof(status))) {
+                        ok = true;
                         ++okCount;
                         ++willCompile;
                         menuLog("  %s -> WILL COMPILE (%s)", base, status);
@@ -570,7 +575,7 @@ static void injectSelected() {
                         menuLog("  %s -> FAILED: %s", base, status);
                     }
                 }
-                setPathEnabled(path, true);
+                setPathEnabled(path, ok);
             }
             item->active = true;
             menuLog("enabled INJECT ALL: %d/%d ok (%d precompiled, %d will compile)",
