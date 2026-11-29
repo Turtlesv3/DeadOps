@@ -27,8 +27,6 @@ namespace deadops
 
 			struct RingEntry
 			{
-				uint64_t timeUs;
-				uint32_t threadId;
 				Level level;
 				char tag[24];
 				char text[kMsgCap];
@@ -180,26 +178,9 @@ namespace deadops
 				writeLogLocked(line, used);
 			}
 
-			// Human-readable elapsed time: H:MM:SS.mmm instead of a raw
-			// microsecond counter padded to six digits.
-			void formatElapsed(uint64_t us, char* out, size_t cap)
-			{
-				const uint64_t totalMs = us / 1000ULL;
-				const uint64_t hours = totalMs / 3600000ULL;
-				const uint64_t mins = (totalMs / 60000ULL) % 60ULL;
-				const uint64_t secs = (totalMs / 1000ULL) % 60ULL;
-				const uint64_t ms = totalMs % 1000ULL;
-				snprintf(out, cap, "%llu:%02llu:%02llu.%03llu",
-					(unsigned long long)hours, (unsigned long long)mins,
-					(unsigned long long)secs, (unsigned long long)ms);
-			}
-
 			void formatEntry(char* out, size_t cap, const RingEntry& e)
 			{
-				char elapsed[32];
-				formatElapsed(e.timeUs, elapsed, sizeof(elapsed));
-				snprintf(out, cap, "[+%s][tid=%04X][%s][%s] %s\n",
-					elapsed, e.threadId & 0xFFFFu, levelName(e.level), e.tag, e.text);
+				snprintf(out, cap, "[%s][%s] %s\n", levelName(e.level), e.tag, e.text);
 			}
 
 			void recentToTextLocked(char* out, size_t cap)
@@ -293,15 +274,11 @@ namespace deadops
 			vsnprintf(body, sizeof(body), fmt ? fmt : "", va);
 			body[sizeof(body) - 1] = '\0';
 
-			uint64_t now = sceKernelGetProcessTime();
-			uint32_t tid = (uint32_t)(uintptr_t)scePthreadSelf() & 0xFFFFu;
 			const char* safeTag = tag ? tag : "core";
 
 			{
 				std::lock_guard<std::mutex> lock(g_lock);
 				RingEntry& e = g_ring[g_ringNext++ % kRingCap];
-				e.timeUs = now;
-				e.threadId = tid;
 				e.level = lvl;
 				snprintf(e.tag, sizeof(e.tag), "%s", safeTag);
 				snprintf(e.text, sizeof(e.text), "%s", body);
@@ -314,10 +291,8 @@ namespace deadops
 
 			char line[kLineCap];
 			size_t used = 0;
-			char elapsed[32];
-			formatElapsed(now, elapsed, sizeof(elapsed));
-			append(line, sizeof(line), used, "[+%s][tid=%04X][%s][%s] %s\n",
-				elapsed, tid, levelName(lvl), safeTag, body);
+			append(line, sizeof(line), used, "[%s][%s] %s\n",
+				levelName(lvl), safeTag, body);
 			if (used == 0) return;
 
 			std::lock_guard<std::mutex> lock(g_lock);
