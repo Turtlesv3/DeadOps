@@ -66,14 +66,14 @@ static ScePthreadMutex g_menuLock;
 // hold g_menuLock, so reusing it would self-deadlock.
 static ScePthreadMutex g_messageLock;
 static bool g_locksInitialized = false;
-static ScriptItem g_items[64];
+static ScriptItem g_items[256];
 static int g_itemCount = 0;
 
 // Folder-scan items are rebuilt from disk on every refresh. Keep the enabled
 // state beside them so a reload cannot silently re-arm a script the user
 // turned off, and so nothing is injected until it is explicitly enabled.
 struct PathState { char path[512]; bool enabled; };
-static PathState g_pathStates[64];
+static PathState g_pathStates[256];
 static int g_pathStateCount = 0;
 
 static bool pathEnabled(const char* path) {
@@ -195,7 +195,7 @@ struct SceKernelDirentMenu {
 // collects every discovered script path here; enabling the group flags all of
 // them active so the asset detour compiles/injects each file when the game
 // asks for it. No per-file enable/disable in the GUI.
-static char g_groupPaths[64][512];
+static char g_groupPaths[256][512];
 static int g_groupPathCount = 0;
 static bool g_inGroupFolder = false;
 
@@ -205,7 +205,7 @@ static bool g_inGroupFolder = false;
 static char g_groupStrip[128] = { 0 };
 
 struct GroupOverride { char asset[512]; char disk[512]; };
-static GroupOverride g_groupOverrides[64];
+static GroupOverride g_groupOverrides[256];
 static int g_groupOverrideCount = 0;
 
 static bool isAssetRootFolder(const char* n) {
@@ -218,13 +218,38 @@ static bool isAssetRootFolder(const char* n) {
     return false;
 }
 
+// The engine asks for script assets without the file extension ("maps/
+// mod_cabcon/_load_utilies"), while our override table stores the disk name
+// with ".gsc"/".csc". Compare on the normalized stem so both forms resolve,
+// and treat "\\" and "/" as the same separator.
+static bool sameAssetName(const char* a, const char* b) {
+    if (!a || !b) return false;
+    auto stemLen = [](const char* s) {
+        size_t n = strlen(s);
+        static const char* exts[] = { ".gscc", ".gsc", ".csc" };
+        for (const char* e : exts) {
+            size_t m = strlen(e);
+            if (n >= m && !strcasecmp(s + n - m, e)) { n -= m; break; }
+        }
+        return n;
+    };
+    size_t na = stemLen(a), nb = stemLen(b);
+    if (na != nb) return false;
+    for (size_t i = 0; i < na; ++i) {
+        char ca = a[i] == '\\' ? '/' : a[i];
+        char cb = b[i] == '\\' ? '/' : b[i];
+        if (tolower((unsigned char)ca) != tolower((unsigned char)cb)) return false;
+    }
+    return true;
+}
+
 bool getGroupOverride(const char* assetName, char* out, int cap) {
     if (!assetName || !out || cap <= 0) return false;
     // refresh() rebuilds this table on the pad hook; the DB hook reads it
     // here. Keep count and entries from the same generation.
     scePthreadMutexLock(&g_menuLock);
     for (int i = 0; i < g_groupOverrideCount; ++i) {
-        if (!strcasecmp(g_groupOverrides[i].asset, assetName)) {
+        if (sameAssetName(g_groupOverrides[i].asset, assetName)) {
             snprintf(out, (size_t)cap, "%s", g_groupOverrides[i].disk);
             scePthreadMutexUnlock(&g_menuLock);
             return true;
@@ -545,44 +570,18 @@ static void injectSelected() {
         // so the lazy detour cannot serve bytes compiled before this edit.
         invalidateScriptCache();
         if (item->group) {
-            int okCount = 0;
-            int precompiled = 0;
-            int willCompile = 0;
-            for (int i = 0; i < g_groupPathCount; ++i) {
-                const char* path = g_groupPaths[i];
-                const char* base = strrchr(path, '/');
-                base = base ? base + 1 : path;
+            // Compile-on-demand only. Eagerly compiling a whole 98-file tree on
+            // the pad thread exhausted the game's heap and killed the session
+            // right after the batch. The detour already compiles each file in
+            // a guarded path when the engine asks for it, and returns the
+            // original asset on failure, so validation here is redundant.
+            for (int i = 0; i < g_groupPathCount; ++i)
+                setPathEnabled(g_groupPaths[i], true);
 
-                // A file with the compiled GSC magic goes in as-is. A text
-                // source is validated now, then compiled by the detour when
-                // the game requests that asset. Failed validation must NOT be
-                // enabled: the detour would retry that compile on the game's
-                // asset thread and that retry is what killed the session.
-                bool ok = false;
-                if (isCompiledGsc(path)) {
-                    ok = true;
-                    ++okCount;
-                    ++precompiled;
-                    menuLog("  %s -> PRECOMPILED", base);
-                } else {
-                    char status[256];
-                    if (compileSourceNow(path, base, status, sizeof(status))) {
-                        ok = true;
-                        ++okCount;
-                        ++willCompile;
-                        menuLog("  %s -> WILL COMPILE (%s)", base, status);
-                    } else {
-                        menuLog("  %s -> FAILED: %s", base, status);
-                    }
-                }
-                setPathEnabled(path, ok);
-            }
             item->active = true;
-            menuLog("enabled INJECT ALL: %d/%d ok (%d precompiled, %d will compile)",
-                    okCount, g_groupPathCount, precompiled, willCompile);
-            snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%d/%d ok%s",
-                     okCount, g_groupPathCount,
-                     okCount == g_groupPathCount ? "" : " - SOME FAILED");
+            menuLog("enabled INJECT ALL: %d path(s), lazy compile", g_groupPathCount);
+            snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%d path(s)",
+                     g_groupPathCount);
             return;
         }
         // T5/T6 folder-scan mode. If this is an uncompiled source file, compile

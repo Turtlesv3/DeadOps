@@ -656,8 +656,19 @@ void* DB_FindXAssetHeader_h(int type, const char* asset, bool errorIfMissing, in
 
     if (isT5())
     {
-        if (type != ASSET_RAWFILE_T5 || !isScriptName(asset))
+        if (type != ASSET_RAWFILE_T5)
             return original;
+
+        // T5 asks for scripts by stem ("maps/mod_cabcon/_load_utilies") with
+        // no extension. isScriptName() only accepts names ending in .gsc,
+        // which rejected every such request before an override could be
+        // tried. Admit a stem only when we actually hold a matching override.
+        if (!isScriptName(asset))
+        {
+            char probe[512];
+            if (!menu::getGroupOverride(asset, probe, sizeof(probe)))
+                return original;
+        }
 
         scePthreadMutexLock(&g_scriptLock);
 
