@@ -148,9 +148,12 @@ static bool loadInjectConf(const char* folder) {
             strncpy(currentTarget, value, sizeof(currentTarget) - 1);
             currentTarget[sizeof(currentTarget) - 1] = '\0';
         }
+        else if (!strcasecmp(key, "name") || !strcasecmp(key, "slot")) {
+            // Owned by the T7 menu parser; not a generic script mapping.
+        }
         else if (!strcasecmp(key, "file.data")) {
             if (!currentTarget[0]) {
-                dbgPrint("[config] file.data without target, skipping: %s", value);
+                // T7 consumes file.data itself; the generic loader just skips it.
             } else {
                 ScriptMapping* m = &g_mappings[g_mappingCount++];
                 strncpy(m->target, currentTarget, sizeof(m->target) - 1);
@@ -789,6 +792,10 @@ void* start_thread(void*) {
     menu::init(); // init() already calls refresh()
 
     overlay::init(ovlCfg);
+
+    // First boot creates an empty file (no entries exist yet at config::init());
+    // write the full default config once the runtime defaults are live.
+    if (config::firstBoot()) overlay::saveConfig();
 
     // IW7: store the saved FOV; the injection detour applies it once at map load.
     if (isIw7()) iw7::setDesiredFov(ovlCfg.fov);

@@ -44,12 +44,17 @@ static const Site kZM[] = {
 };
 
 struct Dvar { const char* name; uint32_t value; uint32_t max; uint8_t saved[4]; uint64_t target; bool found; };
-// Exact value/max pairs from BelgiumModz's 21-slot table (docs/SPRX_EXTRACTION.md).
+// BelgiumModz's 21-slot table (docs/SPRX_EXTRACTION.md) plus five verified
+// anti-migration dvars from the live T6_ZM table.
 static Dvar g_dvars[] = {
+    // T6_ZM decompile: sub_15F0F0 is the OUTGOING connect-to-others state
+    // machine. Leaving it on pulls this client into other people's lobbies.
+    // Keep it off; incoming players arrive through party_mergingEnabled and
+    // party_searchInterval, which stay on.
     {"party_connectToOthers", 0, 0, {0}, 0, false},
-    {"partyMigrate_disabled", 0, 0, {0}, 0, false},
-    {"party_mergingEnabled", 0, 0, {0}, 0, false},
-    {"party_iamhost", 0, 2, {0}, 0, false},
+    {"partyMigrate_disabled", 1, 0, {0}, 0, false},
+    {"party_mergingEnabled", 1, 0, {0}, 0, false},
+    {"party_iamhost", 2, 2, {0}, 0, false},
     {"party_minplayers", 1, 2, {0}, 0, false},
     {"party_minLobbyTime", 1, 2, {0}, 0, false},
     {"party_gameStartTimerLength", 1, 2, {0}, 0, false},
@@ -57,7 +62,9 @@ static Dvar g_dvars[] = {
     {"party_playervisible", 600, 4096, {0}, 0, false},
     {"party_mergingJitter", 10, 4096, {0}, 0, false},
     {"party_dedicatedMergeMinPlayers", 5, 4096, {0}, 0, false},
-    {"sv_endGameIfISuck", 1, 2, {0}, 0, false},
+    // Donor forces this to 1; in ZM that ends the match as soon as the forced
+    // host goes down, which looks like an instant game over with 8 players.
+    {"sv_endGameIfISuck", 0, 2, {0}, 0, false},
     {"allowAllNAT", 1000, 60000, {0}, 0, false},
     {"hostAnnounce", 1, 64, {0}, 0, false},
     {"natType", 0, 2, {0}, 0, false},
@@ -67,9 +74,17 @@ static Dvar g_dvars[] = {
     {"party_subSearchInterval", 1, 2, {0}, 0, false},
     {"searchSessionNextTaskDelay", 1, 2, {0}, 0, false},
     {"sessionSearchMaxAttempts", 1000, 60000, {0}, 0, false},
+    // Anti-migration dvars verified present in the live T6_ZM dvar table.
+    // The donor table stops at 21 and lets the game hand the host to another
+    // player at match start; these pin the party to this client.
+    {"party_forceMigrateAfterRound", 0, 2, {0}, 0, false},
+    {"party_requestMigrateDuringAutoStartIfStreaming", 0, 2, {0}, 0, false},
+    {"party_considerStreamingForHostMigration", 0, 2, {0}, 0, false},
+    {"tu11_deleteSessionIfNotHost", 0, 2, {0}, 0, false},
+    {"party_forceMigrateOnMatchStartRegression", 0, 2, {0}, 0, false},
 };
 
-static constexpr uint64_t kHostFlagAddr = 0x570DD8ULL;
+static constexpr uint64_t kHostFlagRva = 0x570DD8ULL;
 static constexpr uint64_t kMpFingerprint = 0x13F289ULL;
 static constexpr uint64_t kZmFingerprint = 0x1604F4ULL;
 
@@ -156,7 +171,7 @@ static uint32_t dvarHash(const char* name) {
 }
 
 bool scanForDvars() {
-    constexpr size_t kRegionCap = 64u * 1024u * 1024u;
+    constexpr size_t kChunk = 64u * 1024u;
     constexpr size_t kTotalCap = 256u * 1024u * 1024u;
     constexpr int kDvarCount = (int)(sizeof(g_dvars) / sizeof(g_dvars[0]));
     uint32_t hashes[kDvarCount];
@@ -165,81 +180,130 @@ bool scanForDvars() {
         g_dvars[d].found = false;
         g_dvars[d].target = 0;
     }
+    // A single 51 MB region malloc fails inside the injected module. Use one
+    // reusable 64 KiB buffer and walk regions in bounded slices instead.
+    uint8_t* buf = (uint8_t*)malloc(kChunk);
+    if (!buf) { infoPrint("[FH] scan no buffer"); return false; }
 
     size_t total = 0;
     int found = 0;
     int regions = 0;
+    int readFails = 0;
     int hashHits = 0;
     SceKernelVirtualQueryInfo info;
     void* addr = nullptr;
-    while (found < kDvarCount &&
+    while (found < kDvarCount && total < kTotalCap &&
            sceKernelVirtualQuery(addr, SCE_KERNEL_VQ_FIND_NEXT, &info, sizeof(info)) >= 0) {
         uintptr_t s = (uintptr_t)info.start, e = (uintptr_t)info.end;
         if (e <= s) break;
         addr = (void*)e;
-        size_t len = (size_t)(e - s);
-        if (len > kRegionCap) len = kRegionCap;
-        if (total >= kTotalCap) break;
-        if (len > kTotalCap - total) len = kTotalCap - total;
-        total += len;
-        if (regions < 12)
-            infoPrint("[FH] scan region %d: 0x%llx-0x%llx prot=%d len=%zu",
-                      regions, (unsigned long long)s, (unsigned long long)e,
-                      (int)info.protection, len);
         ++regions;
-        uint8_t* buf = (uint8_t*)malloc(len);
-        if (!buf) break;
-        // GoldHEN reads bypass the protection-bit filter; the game's RW dvar
-        // mapping is visible through kernel read even when VirtualQuery does
-        // not advertise a read bit for it.
-        if (!scanRead(s, buf, len)) { free(buf); continue; }
-        for (size_t i = 0; i + 8 <= len && found < kDvarCount; i += 8) {
-            uint64_t h;
-            memcpy(&h, buf + i, 8);
-            const uint32_t low = (uint32_t)h;
-            // The decompiler's `v58 = v56` sign-extends a negative int hash.
-            // Accept both zero- and sign-extended forms.
-            if (h != low && h != (low | 0xFFFFFFFF00000000ull)) continue;
-            for (int d = 0; d < kDvarCount; ++d) {
-                if (g_dvars[d].found || low != hashes[d]) continue;
-                ++hashHits;
-                // The hash sits at struct +0x10, so the struct starts here - 0x10.
-                if (i < 0x10) continue;
-                uint64_t p = s + i - 0x10;
-                uint64_t namePtr = 0;
-                if (!scanRead(p, &namePtr, 8) || !namePtr) continue;
-                const size_t nlen = strlen(g_dvars[d].name);
-                char observed[64];
-                if (nlen >= sizeof(observed) || !scanRead(namePtr, observed, nlen + 1)) continue;
-                if (memcmp(observed, g_dvars[d].name, nlen + 1) != 0) continue;
-                uint32_t current = 0;
-                if (!scanRead(p + 0x28, &current, 4) || current > g_dvars[d].max) continue;
-                g_dvars[d].target = p + 0x28;
-                g_dvars[d].found = true;
-                ++found;
-                DO_DBG("[FH] dvar %s @ 0x%llx value %u", g_dvars[d].name,
-                       (unsigned long long)(p + 0x28), current);
-                break;
+        for (uintptr_t base = s; base + 8 <= e && found < kDvarCount && total < kTotalCap;
+             base += kChunk) {
+            size_t len = (size_t)(e - base);
+            if (len > kChunk) len = kChunk;
+            if (len > kTotalCap - total) len = kTotalCap - total;
+            if (len < 8) break;
+            if (!scanRead(base, buf, len)) {
+                ++readFails;
+                base += len;
+                continue;
             }
+            total += len;
+            for (size_t i = 0; i + 8 <= len && found < kDvarCount; i += 8) {
+                uint64_t h;
+                memcpy(&h, buf + i, 8);
+                const uint32_t low = (uint32_t)h;
+                // The decompiler's `v58 = v56` sign-extends a negative int hash.
+                // Accept both zero- and sign-extended forms.
+                if (h != low && h != (low | 0xFFFFFFFF00000000ull)) continue;
+                for (int d = 0; d < kDvarCount; ++d) {
+                    if (g_dvars[d].found || low != hashes[d]) continue;
+                    ++hashHits;
+                    // The hash sits at struct +0x10, so the struct starts here - 0x10.
+                    if (i < 0x10) continue;
+                    uint64_t p = base + i - 0x10;
+                    uint64_t namePtr = 0;
+                    if (!scanRead(p, &namePtr, 8) || !namePtr) continue;
+                    const size_t nlen = strlen(g_dvars[d].name);
+                    char observed[64];
+                    if (nlen >= sizeof(observed) || !scanRead(namePtr, observed, nlen + 1)) continue;
+                    if (memcmp(observed, g_dvars[d].name, nlen + 1) != 0) continue;
+                    uint32_t current = 0;
+                    // +0x28 holds the live value, not a bounded field. The donor's
+                // `max` is its forced-value ceiling, not a validity limit on
+                // what the game currently stores.
+                if (!scanRead(p + 0x28, &current, 4)) continue;
+                    g_dvars[d].target = p + 0x28;
+                    g_dvars[d].found = true;
+                    ++found;
+                    DO_DBG("[FH] dvar %s @ 0x%llx value %u", g_dvars[d].name,
+                           (unsigned long long)(p + 0x28), current);
+                    break;
+                }
+            }
+            // The hash sits at struct +0x10. Carry 16 bytes into the next
+            // chunk so a struct straddling the boundary is still found.
+            base += (len > 0x10) ? (len - 0x10) : len;
         }
-        free(buf);
     }
-    infoPrint("[FH] scan regions=%d bytes=%zu qwords=%d", regions, total, hashHits);
+    free(buf);
+    infoPrint("[FH] base=%llx mode=%d scan regions=%d bytes=%zu readFails=%d hashHits=%d",
+              (unsigned long long)g_base, g_mode, regions, total, readFails, hashHits);
     infoPrint("[FH] dvars found %d / %d", found, kDvarCount);
     return found > 0;
 }
 
 bool applyDvars(bool enable) {
-    for (auto& d : g_dvars) {
+    constexpr int kDvarCount = (int)(sizeof(g_dvars) / sizeof(g_dvars[0]));
+    int written[kDvarCount];
+    int count = 0;
+    for (int i = 0; i < kDvarCount; ++i) {
+        Dvar& d = g_dvars[i];
         if (!d.found || !d.target) continue;
         if (enable) {
             if (!readSafe(d.target, d.saved, 4)) continue;
-            writeSafe(d.target, &d.value, 4);
+            if (!writeSafe(d.target, &d.value, 4)) {
+                for (int j = 0; j < count; ++j)
+                    writeSafe(g_dvars[written[j]].target, g_dvars[written[j]].saved, 4);
+                g_error = -50 - i;
+                return false;
+            }
+            written[count++] = i;
         } else {
-            writeSafe(d.target, d.saved, 4);
+            if (!writeSafe(d.target, d.saved, 4)) {
+                g_error = -60 - i;
+                return false;
+            }
         }
     }
     return true;
+}
+
+// Re-write the forced values without touching `saved`, which must keep the
+// original bytes from the first enable for a clean restore. The game rewrites
+// several of these dvars during matchmaking, so one shot is not enough.
+void enforceDvars() {
+    for (auto& d : g_dvars) {
+        if (!d.found || !d.target) continue;
+        uint32_t live = 0;
+        if (readSafe(d.target, &live, 4) && live != d.value) {
+            DO_DBG("[FH] reassert %s %u -> %u", d.name, live, d.value);
+            writeSafe(d.target, &d.value, 4);
+        }
+    }
+}
+
+// The host flag is rewritten when a new session is created after a match.
+void enforceHostFlag() {
+    if (g_mode != 1 || !g_hostSaved || !g_base) return;
+    const uint64_t addr = g_base + kHostFlagRva;
+    uint32_t want;
+    memcpy(&want, g_savedHost, 4);
+    want = (want & 0xFFFFFFF0u) | 7u;
+    uint32_t live = 0;
+    if (readSafe(addr, &live, 4) && live != want)
+        writeSafe(addr, &want, 4);
 }
 
 bool applyPatches(bool enable) {
@@ -250,22 +314,33 @@ bool applyPatches(bool enable) {
         for (int i = 0; i < count; ++i) {
             uint64_t addr = g_base + table[i].rva;
             uint8_t cur[17];
-            if (!readSafe(addr, cur, table[i].len)) { g_error = -8 - i; return false; }
-            // Snapshot every site, including ones already patched by a previous
-            // run, so disable restores each site from its matching index.
+            if (!readSafe(addr, cur, table[i].len)) {
+                for (int j = 0; j < i; ++j)
+                    writeSafe(g_base + table[j].rva, g_savedBytes[j], table[j].len);
+                g_error = -70 - i; return false;
+            }
+            // Snapshot every site so disable restores from the matching index.
             memcpy(g_savedBytes[i], cur, table[i].len);
             if (memcmp(cur, table[i].patched, table[i].len) == 0) { ++applied; continue; }
-            if (memcmp(cur, table[i].old, table[i].len) != 0) { g_error = -10 - i; return false; }
-            if (!writeSafe(addr, table[i].patched, table[i].len)) { g_error = -20 - i; return false; }
+            if (memcmp(cur, table[i].old, table[i].len) != 0) {
+                for (int j = 0; j < i; ++j)
+                    writeSafe(g_base + table[j].rva, g_savedBytes[j], table[j].len);
+                g_error = -80 - i; return false;
+            }
+            if (!writeSafe(addr, table[i].patched, table[i].len)) {
+                for (int j = 0; j < i; ++j)
+                    writeSafe(g_base + table[j].rva, g_savedBytes[j], table[j].len);
+                g_error = -90 - i; return false;
+            }
             ++applied;
         }
         g_savedCount = count;
     } else {
-        if (g_savedCount != count) { g_error = -31; return false; }
+        if (g_savedCount != count) { g_error = -91; return false; }
         for (int i = 0; i < count; ++i) {
             uint64_t addr = g_base + table[i].rva;
             if (!writeSafe(addr, g_savedBytes[i], table[i].len)) {
-                g_error = -30 - i; return false;
+                g_error = -92 - i; return false;
             }
         }
     }
@@ -275,15 +350,16 @@ bool applyPatches(bool enable) {
 
 bool applyHostFlag(bool enable) {
     if (g_mode != 1) return true; // donor only flips the flag in MP mode
+    const uint64_t addr = g_base + kHostFlagRva;
     if (enable) {
-        if (!readSafe(kHostFlagAddr, g_savedHost, 4)) { g_error = -40; return false; }
+        if (!readSafe(addr, g_savedHost, 4)) { g_error = -40; return false; }
         g_hostSaved = true;
         uint32_t now;
         memcpy(&now, g_savedHost, 4);
         now = (now & 0xFFFFFFF0u) | 7u; // verified donor transform
-        if (!writeSafe(kHostFlagAddr, &now, 4)) { g_error = -41; return false; }
+        if (!writeSafe(addr, &now, 4)) { g_error = -41; return false; }
     } else if (g_hostSaved) {
-        if (!writeSafe(kHostFlagAddr, g_savedHost, 4)) { g_error = -42; return false; }
+        if (!writeSafe(addr, g_savedHost, 4)) { g_error = -42; return false; }
         g_hostSaved = false;
     }
     return true;
@@ -294,8 +370,8 @@ bool doEnable() {
     if (!resolveBase()) { g_error = -1; return false; }
     if (!scanForDvars()) { g_error = -2; return false; }
     if (!applyPatches(true)) return false;
-    if (!applyDvars(true)) return false;
-    if (!applyHostFlag(true)) return false;
+    if (!applyDvars(true)) { applyPatches(false); return false; }
+    if (!applyHostFlag(true)) { applyDvars(false); applyPatches(false); return false; }
     return true;
 }
 
@@ -321,6 +397,18 @@ void* worker(void*) {
                 infoPrint("[FH] ERROR %d", g_error.load(std::memory_order_acquire));
             }
             g_working.store(false, std::memory_order_release);
+        }
+        // Matchmaking rewrites some dvars after the initial enable. Re-assert
+        // them on a slow tick so they stay pinned without touching `saved`.
+        if (g_active.load(std::memory_order_acquire) &&
+            !g_working.load(std::memory_order_acquire)) {
+            static uint64_t s_nextEnforceUs = 0;
+            const uint64_t now = sceKernelGetProcessTime();
+            if (now >= s_nextEnforceUs) {
+                enforceDvars();
+                enforceHostFlag();
+                s_nextEnforceUs = now + 1000000; // 1x/sec; drift-driven writes only
+            }
         }
         sceKernelUsleep(20000);
     }

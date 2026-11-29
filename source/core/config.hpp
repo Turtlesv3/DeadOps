@@ -11,6 +11,10 @@ namespace config
     // Pick up edits made on the console without a plugin reload.
     void reloadIfChanged();
 
+    // True only for the first boot of an absent config; main uses it to
+    // write the full default file once runtime defaults are live.
+    bool firstBoot();
+
     // Increments whenever the config is loaded or re-read from disk. Consumers
     // use this to re-apply live settings (overlay layout, fonts, etc.).
     uint64_t revision();

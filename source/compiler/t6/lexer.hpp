@@ -61,6 +61,7 @@ class lexer
     build mode_;
     bool indev_;
     bool clean_;
+    std::uint32_t paren_depth_; // avoid collapsing the ';;' in for(;;)
 
 public:
     lexer(build mode, const std::string& name, const char* data, size_t size);

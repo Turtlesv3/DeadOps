@@ -480,12 +480,21 @@ namespace deadops
 				{"overlay", "enabled"}, {"overlay", "font_size"},
 				{"overlay", "fov"}, {"overlay", "fov_lock"},
 				{"overlay", "width"}, {"overlay", "height"},
+				{"overlay", "pos_x"}, {"overlay", "pos_y"},
+				{"overlay", "font_face"}, {"overlay", "info_overlay"},
+				{"overlay", "info_ip"},
 				{"overlay", "opacity"},
 				{"overlay", "open_bind"},
 				{"overlay", "allow_analog"}, {"overlay", "modern_menu"},
 				{"overlay", "repeat_delay_ms"}, {"overlay", "repeat_rate_ms"},
 				{"overlay", "t7_delay_ms"}, {"overlay", "t9_delay_ms"},
 				{"overlay", "t9_render"}, {"overlay", "cbuf_rva"},
+				{"gui", "pos_x"}, {"gui", "pos_y"},
+				{"gui", "width"}, {"gui", "padding"},
+				{"gui", "header_size"}, {"gui", "option_size"},
+				{"gui", "font_body"}, {"gui", "font_title"},
+				{"gui", "color_schema"}, {"gui", "color_edited"},
+				{"probe", "statprobe"}, {"sprx", "hudelems"},
 			};
 			for (const auto& kv : kKeys)
 			{

@@ -9,6 +9,7 @@
 #include <mutex>
 #include "goldhen.h"
 #include "iw7_spt.h"
+#include "../../core/session_info.hpp"
 
 // Game-pointer reads go through one guarded helper. A stale RVA or a pointer
 // near a page boundary must be rejected, not fault the calling hook.
@@ -24,11 +25,9 @@ static bool safeGameRead(uint64_t addr, void* out, size_t len) {
 typedef void (*CbufAddText_t)(int, const char*);
 static CbufAddText_t g_Cbuf = nullptr;
 static uint64_t g_gameBase = 0;
-static constexpr uint64_t kPartyModeFnRva   = offsets::T6_PARTY_MODE_FN_RVA;
-static constexpr uint64_t kReadyCountFnRva  = offsets::T6_READY_COUNT_FN_RVA;
 static char g_msg[128] = "Cbuf not available";
 
-// Guards g_msg plus the shared player snapshot (g_players / g_playerCount).
+// Guards g_msg and the executor state.
 // The pad thread writes these, the render thread reads them.
 static std::recursive_mutex g_consoleMutex;
 
@@ -408,226 +407,6 @@ int console::runFile() {
     free(data);
     setMessage("cmd.txt: %d cmd", count);
     return count;
-}
-
-// ---- Connected players ----------------------------------------------------
-// BO2 client array: global pointer at RVA 0x2793518, 320256-byte records,
-// display name at +22456 (verified against the 1.11 decomp). The pointer is
-// only allocated while a match is active, so this returns 0 in a lobby.
-static constexpr uint64_t kClientArrayGlobalRva = offsets::T6_CLIENT_ARRAY_GLOBAL_RVA;
-static constexpr uint64_t kClientRecordSize     = offsets::T6_CLIENT_RECORD_SIZE;
-static constexpr uint64_t kClientNameOffset     = offsets::T6_CLIENT_NAME_OFFSET;
-static constexpr int      kMaxClients           = 8;
-
-// IW7 can report up to 18 clients in one snapshot, T6 up to 8. Both games
-// share this buffer, so size it for the larger count and clamp every writer.
-static constexpr int      kIW7MaxClients        = 18;
-static constexpr int      kMaxPlayers           = (kIW7MaxClients > kMaxClients) ? kIW7MaxClients : kMaxClients;
-
-static console::PlayerInfo g_players[kMaxPlayers];
-static int g_playerCount = 0;
-
-// Caller must hold g_consoleMutex.
-static const console::PlayerInfo* playerUnlocked(int i) {
-    return (i >= 0 && i < g_playerCount) ? &g_players[i] : nullptr;
-}
-
-static void copyGameName(char* dst, size_t cap, uint64_t addr) {
-    dst[0] = '\0';
-    if (!addr || cap == 0) return;
-    uintptr_t a = (uintptr_t)addr;
-    if (readableEnd(a, cap) < a + cap) return;
-    const char* src = reinterpret_cast<const char*>(addr);
-    size_t n = 0;
-    for (; n + 1 < cap; ++n) {
-        unsigned char c = (unsigned char)src[n];
-        if (c == 0) break;
-        dst[n] = (c >= 32 && c < 127) ? (char)c : '?';
-    }
-    dst[n] = '\0';
-}
-
-// IW7 client array (from default.elf.c): qword_7ADDC20[18] is an array of 18
-// pointers to client_t; count at 0x7ADDCB0. Name at client+1188 (char[32]),
-// connection state at client+8 (uint8, >=3 connected, ==5 active).
-static constexpr uint64_t kIW7ClientArrayRva = offsets::IW7_CLIENT_ARRAY_RVA;
-static constexpr uint64_t kIW7ClientCountRva = offsets::IW7_CLIENT_COUNT_RVA;
-
-// Caller must hold g_consoleMutex. Writes the shared snapshot directly; the
-// public refreshPlayers() owns the lock so this never re-locks.
-static int refreshPlayersIW7Unlocked() {
-    if (!g_gameBase) return 0;
-
-    auto read64 = [](uint64_t addr, uint64_t* out) -> bool {
-        return gh_read(out, addr, 8) == 0;
-    };
-    auto read8 = [](uint64_t addr, uint8_t* out) -> bool {
-        return gh_read(out, addr, 1) == 0;
-    };
-
-    uint64_t countAddr = g_gameBase + kIW7ClientCountRva;
-    int n = 0;
-    if (gh_read(&n, countAddr, 4) != 0) return 0;
-    if (n <= 0) return 0;
-    if (n > kMaxPlayers) n = kMaxPlayers;
-
-    uint64_t arr = g_gameBase + kIW7ClientArrayRva;
-    int count = 0;
-    for (int i = 0; i < n && count < kMaxPlayers; ++i) {
-        uint64_t client = 0;
-        if (!read64(arr + (uint64_t)i * 8, &client)) continue;
-        if (!hasValidOffset(client)) continue;
-
-        uint8_t state = 0;
-        if (!read8(client + 8, &state)) continue;
-        if (state < 3) continue; // not connected
-
-        char name[64] = {0};
-        if (gh_read(name, client + 1188, sizeof(name) - 1) != 0) continue;
-        name[sizeof(name) - 1] = '\0';
-        if (!name[0]) continue;
-
-        console::PlayerInfo* p = &g_players[count++];
-        strncpy(p->name, name, sizeof(p->name) - 1);
-        p->name[sizeof(p->name) - 1] = '\0';
-        p->index = i;
-        p->active = (state == 5);
-    }
-    return count;
-}
-
-int console::refreshPlayers() {
-    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
-    g_playerCount = 0;
-    if (!g_gameBase) return 0;
-
-    if (isIw7())
-        return g_playerCount = refreshPlayersIW7Unlocked();
-
-    uint64_t array = 0;
-    if (!safeGameRead(g_gameBase + kClientArrayGlobalRva, &array, sizeof(array)))
-        return 0;
-    // Heap pointers on ORBIS are low addresses; reject anything implausible.
-    if (array < 0x100000ULL || array > 0x90000000ULL) return 0;
-
-    for (int i = 0; i < kMaxClients && g_playerCount < kMaxPlayers; ++i) {
-        uint64_t rec = array + (uint64_t)i * kClientRecordSize;
-        int state = 0;
-        if (!safeGameRead(rec, &state, sizeof(state))) continue;
-        if (state < 3) continue; // not connected
-        char name[64];
-        copyGameName(name, sizeof(name), rec + kClientNameOffset);
-        if (!name[0]) continue;
-        PlayerInfo* p = &g_players[g_playerCount++];
-        strncpy(p->name, name, sizeof(p->name) - 1);
-        p->name[sizeof(p->name) - 1] = '\0';
-        p->index = i;
-        p->active = true;
-    }
-    return g_playerCount;
-}
-
-int console::playerCount() {
-    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
-    return g_playerCount;
-}
-
-const console::PlayerInfo* console::player(int i) {
-    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
-    return playerUnlocked(i);
-}
-
-bool console::playerCopy(int i, PlayerInfo& out) {
-    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
-    const PlayerInfo* p = playerUnlocked(i);
-    if (!p) return false;
-    out = *p;
-    return true;
-}
-
-// Full specialty list verified from the 1.11 build. setPerk takes
-// "<playerName> <specialty>" so each one becomes its own console command.
-static const char* const kPerks[] = {
-    "specialty_armorvest", "specialty_armorpiercing", "specialty_bulletaccuracy",
-    "specialty_bulletdamage", "specialty_bulletflinch", "specialty_bulletpenetration",
-    "specialty_deadshot", "specialty_delayexplosive", "specialty_detectexplosive",
-    "specialty_disarmexplosive", "specialty_extraammo", "specialty_fastads",
-    "specialty_fastequipmentuse", "specialty_fastladderclimb", "specialty_fastmantle",
-    "specialty_fastmeleerecovery", "specialty_fastreload", "specialty_fasttoss",
-    "specialty_fastweaponswitch", "specialty_fireproof", "specialty_flakjacket",
-    "specialty_flashprotection", "specialty_gpsjammer", "specialty_grenadepulldeath",
-    "specialty_healthregen", "specialty_holdbreath", "specialty_immunecounteruav",
-    "specialty_immuneemp", "specialty_longersprint", "specialty_loudenemies",
-    "specialty_marksman", "specialty_movefaster", "specialty_noname",
-    "specialty_nottargetedbyairsupport", "specialty_pistoldeath",
-    "specialty_proximityprotection", "specialty_quickrevive", "specialty_quieter",
-    "specialty_reconnaissance", "specialty_rof", "specialty_scavenger",
-    "specialty_shellshock", "specialty_showenemyequipment", "specialty_showonradar",
-    "specialty_sprintrecovery", "specialty_stalker", "specialty_stunprotection",
-    "specialty_twogrenades", "specialty_twoprimaries", "specialty_unlimitedsprint",
-};
-
-// IW7 direct player actions via the game's command executor (no host needed).
-// Only actions with a real console command are supported here; everything else
-// lives in the GSC mod menu (which is where mod options belong).
-// Caller must hold g_consoleMutex and supply a snapshot entry it resolved.
-static bool iw7PlayerActionUnlocked(const console::PlayerInfo* p, int action) {
-    if (!p || !isIw7()) return false;
-
-    char cmd[128];
-    if (action == 2) { // Kick
-        snprintf(cmd, sizeof(cmd), "kick %s\n", p->name);
-    } else {
-        setMessageUnlocked("Action only in GSC menu");
-        return false;
-    }
-
-    bool ok = iw7ExecUnlocked(cmd);
-    setMessageUnlocked("Kick -> %s", p->name);
-    return ok;
-}
-
-bool console::playerGiveAllPerks(int i) {
-    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
-    const PlayerInfo* p = playerUnlocked(i);
-    if (!p) return false;
-    if (isIw7()) return iw7PlayerActionUnlocked(p, 1);
-    if (!g_Cbuf) return false;
-    char cmd[160];
-    int sent = 0;
-    for (const char* perk : kPerks) {
-        snprintf(cmd, sizeof(cmd), "setPerk %s %s", p->name, perk);
-        g_Cbuf(0, cmd);
-        ++sent;
-    }
-    setMessageUnlocked("Perks -> %s (%d)", p->name, sent);
-    return sent > 0;
-}
-
-bool console::playerAction(int i, int action) {
-    if (isIw7()) {
-        // Resolve under the lock and use the unlocked helper; the T6 branches
-        // below call public functions that take the lock themselves, so this
-        // branch must not still be holding it.
-        std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
-        return iw7PlayerActionUnlocked(playerUnlocked(i), action);
-    }
-    if (action == 1) return playerGiveAllPerks(i);
-    if (action == 2) return playerKick(i);
-    return false;
-}
-
-bool console::playerKick(int i) {
-    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
-    const PlayerInfo* p = playerUnlocked(i);
-    if (!p) return false;
-    if (isIw7()) return iw7PlayerActionUnlocked(p, 2);
-    if (!g_Cbuf) return false;
-    char cmd[128];
-    snprintf(cmd, sizeof(cmd), "kick %s", p->name);
-    g_Cbuf(0, cmd);
-    setMessageUnlocked("Kicked %s", p->name);
-    return true;
 }
 
 void console::lastMessage(char* out, int cap) {

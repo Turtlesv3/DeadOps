@@ -497,8 +497,13 @@ static void syncAppliedStatesLocked() {
     }
 }
 
+// Set by injectSelected() so the toast reports the real compile result instead
+// of the group's unconditional "active" flag.
+static char g_lastInjectResult[128] = "";
+
 static void injectSelected() {
     MenuLock lock(g_menuLock);
+    g_lastInjectResult[0] = '\0';
     if (g_itemCount == 0 || g_selected >= g_itemCount) return;
     ScriptItem* item = &g_items[g_selected];
     if (isT7() && item->configIndex >= 0) {
@@ -508,6 +513,7 @@ static void injectSelected() {
         bool ok = t7_spt::applyMenu(item->configIndex, status, sizeof(status));
         syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
+        snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%s", ok ? "OK" : "FAILED: see log");
     } else if (isT8() && item->configIndex >= 0) {
         t8::reloadConfig();
         t8::logStatus();
@@ -515,6 +521,7 @@ static void injectSelected() {
         bool ok = t8::apply(item->configIndex, status, sizeof(status));
         syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
+        snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%s", ok ? "OK" : "FAILED: see log");
     } else if (isT9() && item->configIndex >= 0) {
         // reloadConfig() re-reads the staged file and compares its content hash,
         // then reinstalls if it changed. apply() alone would reuse stale bytes.
@@ -524,6 +531,7 @@ static void injectSelected() {
         bool ok = t9::apply(item->configIndex, status, sizeof(status));
         syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
+        snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%s", ok ? "OK" : "FAILED: see log");
     } else if (isIw7() && item->configIndex >= 0) {
         iw7::reloadConfig();
         iw7::logStatus();
@@ -531,6 +539,7 @@ static void injectSelected() {
         bool ok = iw7::apply(item->configIndex, status, sizeof(status));
         syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
+        snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%s", ok ? "OK" : "FAILED: see log");
     } else {
         // Every T5/T6 inject must re-read from disk. Bump the cache generation
         // so the lazy detour cannot serve bytes compiled before this edit.
@@ -566,6 +575,9 @@ static void injectSelected() {
             item->active = true;
             menuLog("enabled INJECT ALL: %d/%d ok (%d precompiled, %d will compile)",
                     okCount, g_groupPathCount, precompiled, willCompile);
+            snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%d/%d ok%s",
+                     okCount, g_groupPathCount,
+                     okCount == g_groupPathCount ? "" : " - SOME FAILED");
             return;
         }
         // T5/T6 folder-scan mode. If this is an uncompiled source file, compile
@@ -580,11 +592,13 @@ static void injectSelected() {
             item->active = ok;
             setPathEnabled(item->path, item->active);
             if (ok) item->compiled = true;
+            snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%s", ok ? "OK" : "FAILED: see log");
             menuLog("inject %s: %s", item->display, status);
             return;
         }
         item->active = true;
         setPathEnabled(item->path, true);
+        snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "OK");
         menuLog("enabled: %s", item->display);
     }
 }
@@ -835,13 +849,20 @@ void overlayInject() {
         scePthreadMutexUnlock(&g_menuLock);
     }
     injectSelected();
-    bool ok = false;
-    if (idx >= 0) {
-        scePthreadMutexLock(&g_menuLock);
-        ok = g_items[idx].active;
-        scePthreadMutexUnlock(&g_menuLock);
+    char result[128];
+    scePthreadMutexLock(&g_messageLock);
+    snprintf(result, sizeof(result), "%s", g_lastInjectResult);
+    scePthreadMutexUnlock(&g_messageLock);
+    if (!result[0]) {
+        bool ok = false;
+        if (idx >= 0) {
+            scePthreadMutexLock(&g_menuLock);
+            ok = g_items[idx].active;
+            scePthreadMutexUnlock(&g_menuLock);
+        }
+        snprintf(result, sizeof(result), "%s", ok ? "OK" : "FAILED");
     }
-    setMessage("Inject %s : %s", name, ok ? "OK" : "FAILED");
+    setMessage("Inject %s : %s", name, result);
 }
 
 void overlayUnload() {

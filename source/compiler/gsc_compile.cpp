@@ -9,11 +9,12 @@
 
 namespace {
 std::mutex g_compileLock;
-std::unique_ptr<xsk::arc::t6::context> g_ctx;
 std::vector<std::uint8_t> g_out;
 // Error text is per-thread: a compile on another thread must never replace
 // the message this caller is about to read.
 thread_local std::string t_error;
+
+std::unique_ptr<xsk::arc::t6::context> g_ctx;
 
 auto ensure_context() -> xsk::arc::t6::context&
 {

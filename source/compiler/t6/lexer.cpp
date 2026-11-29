@@ -151,6 +151,7 @@ void reader::advance()
 lexer::lexer(build mode, const std::string& name, const char* data, size_t size) : loc_(location(&name)),
     locs_(std::stack<location>()), readers_(std::stack<reader>()), header_top_(0), mode_(mode), indev_(false), clean_(true)
 {
+    paren_depth_ = 0;
     reader_.init(data, size);
 }
 
@@ -343,6 +344,16 @@ auto lexer::lex() -> parser::symbol_type
                     return parser::make_DEVEND(loc_);
                 }
 
+                // T5/WaW spells a localized string as #"key"; T6 uses &"key".
+                // Both fold to ISTRING, so route the T5 form through the same
+                // localize string state before the preprocessor path below.
+                if (curr == '"')
+                {
+                    advance();
+                    state_ = state::localize;
+                    goto lex_string;
+                }
+
                 buffer_.push(last);
                 advance();
 
@@ -377,8 +388,10 @@ auto lexer::lex() -> parser::symbol_type
                     return parser::make_DOT(loc_);
                 goto lex_number;
             case '(':
+                ++paren_depth_;
                 return parser::make_LPAREN(loc_);
             case ')':
+                if (paren_depth_) --paren_depth_;
                 return parser::make_RPAREN(loc_);
             case '{':
                 return parser::make_LBRACE(loc_);
@@ -391,6 +404,13 @@ auto lexer::lex() -> parser::symbol_type
             case ',':
                 return parser::make_COMMA(loc_);
             case ';':
+                // T5 sources sometimes open a block with an empty ';' statement.
+                // clean_ is still set when ';' is the first token on its line.
+                if (clean_ && paren_depth_ == 0) continue;
+                // T5 sources often end a statement with ';;'. Collapse the
+                // repetition at statement level; leave for(;;) intact.
+                if (paren_depth_ == 0)
+                    while (curr == ';') advance();
                 return parser::make_SEMICOLON(loc_);
             case ':':
                 if (curr != ':')
