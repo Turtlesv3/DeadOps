@@ -22,6 +22,7 @@
     <ClCompile Include="core\input.cpp"><Filter>core</Filter></ClCompile>
     <ClCompile Include="core\overlay.cpp"><Filter>core</Filter></ClCompile>
     <ClCompile Include="core\gui_audio.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\gui_config.cpp"><Filter>core</Filter></ClCompile>
     <ClCompile Include="core\utilities.cpp"><Filter>core</Filter></ClCompile>
     <ClCompile Include="core\ini.cpp"><Filter>core</Filter></ClCompile>
     <ClCompile Include="core\config.cpp"><Filter>core</Filter></ClCompile>
@@ -65,6 +66,7 @@
     <ClInclude Include="core\overlay.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\game_memory.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\gui_audio.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\gui_config.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\utilities.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\ini.h"><Filter>core</Filter></ClInclude>
     <!-- Detour engine -->

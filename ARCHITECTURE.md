@@ -26,8 +26,11 @@ model and the data shown in rows. There is no second GUI layer.
 
 | File | Owns |
 |---|---|
-| `core/overlay.cpp` | render callback, pad handling, config load/save, fonts, menu audio, lobby panel |
-| `core/menu.cpp` | pad hook and input edges (`g_pending` / `g_held`) |
+| `core/overlay.cpp` | render callback, pad handling, fonts, init/shutdown, lobby panel |
+| `core/gui_config.cpp/.hpp` | config/theme load/save, config option API, shared config state |
+| `core/gui_audio.cpp/.hpp` | menu audio backend and on-screen number editor |
+| `core/game_memory.hpp` | shared GoldHEN read/write/dvar helpers |
+| `core/input.cpp` | pad hook and input edges (`g_pending` / `g_held`) |
 | `core/ui/menu.cpp/.hpp` | option tree, submenus, toasts, input state |
 | `core/ui/options.hpp` | option classes: data, value text, actions |
 | `core/ui/imgm_menu.hpp` | bridge: base item mapping, palette/size mapping, input pump |
