@@ -227,11 +227,7 @@ inline std::function<bool(float&, float, float)> g_numberEditHook;
 inline float g_base = 0.0f;
 
 // ---- Drawing primitives --------------------------------------------------
-inline ImFont* fontAt(int id) {
-    if (id <= 0) return overlay::fontAt(0);
-    if (id == 1) return overlay::fontAt(1);
-    return overlay::fontAt(id - 1);
-}
+inline ImFont* fontAt(int id) { (void)id; return overlay::primaryFont(); }
 
 inline float textWidth(ImFont* font, float size, const char* text) {
     if (!text) return 0.0f;
@@ -572,29 +568,26 @@ inline void drawToasts() {
 
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
     const float scale = std::clamp(disp.y / 1080.0f, 0.65f, 2.0f);
-    const float row = disp.y * 0.050f;
-    const float margin = 16.0f * scale;
-    const float font = 18.0f * scale;
+    const float row = disp.y * 0.046f;
+    const float margin = 18.0f * scale;
+    const float fs = 18.0f * scale;
+    const float gap = 7.0f * scale;
+    const float accentW = 3.0f * scale;
+    const float pad = 13.0f * scale;
     ImFont* toastFont = g_activeFont ? g_activeFont : fontAt(0);
-    const float gap = 8.0f * scale;
-    const float barW = 4.0f * scale;
 
-    // Pick a corner clear of the menu panel. Order: top-right, top-left,
-    // bottom-right, bottom-left. Each toast stack is measured first.
     const float stackH = (float)g_toasts.size() * (row + gap);
-    float stackW = 0.f;
+    float stackW = 0.0f;
     for (const auto& item : g_toasts)
-        stackW = std::max(stackW,
-            textWidth(toastFont, font * g_fontScale, item.text.c_str()) + 34.0f * scale);
+        stackW = std::max(stackW, textWidth(toastFont, fs * g_fontScale, item.text.c_str()) + pad * 2.0f + accentW);
+
     struct Corner { bool right, bottom; };
-    static const Corner kCorners[] = {
-        {true,false}, {false,false}, {true,true}, {false,true}
-    };
+    static const Corner kCorners[] = { {true,false}, {false,false}, {true,true}, {false,true} };
     auto overlaps = [&](float x, float y, float w, float h) {
         if (!g_menuVisible) return false;
-        const float pad = 6.0f * scale;
-        return !(x + w + pad < g_menuLeftPx || x - pad > g_menuRightPx ||
-                 y + h + pad < g_menuTopPx || y - pad > g_menuBottomPx);
+        const float guard = 6.0f * scale;
+        return !(x + w + guard < g_menuLeftPx || x - guard > g_menuRightPx ||
+                 y + h + guard < g_menuTopPx || y - guard > g_menuBottomPx);
     };
     bool anchorRight = true;
     float baseY = disp.y * 0.055f;
@@ -605,24 +598,53 @@ inline void drawToasts() {
             anchorRight = c.right; baseY = cy; break;
         }
     }
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
     float y = baseY;
     for (const auto& item : g_toasts) {
         const float age = now - item.born;
-        const float inT = std::clamp(age / 0.18f, 0.0f, 1.0f);
-        const float outT = std::clamp((item.duration - age) / 0.35f, 0.0f, 1.0f);
-        const float ease = ease_smooth(inT);
-        const float w = textWidth(toastFont, font * g_fontScale, item.text.c_str()) + 34.0f * scale;
-        const float offscreen = anchorRight ? disp.x + 24.0f * scale
-                                            : -w - 24.0f * scale;
+        const float inT = std::clamp(age / 0.22f, 0.0f, 1.0f);
+        const float outT = std::clamp((item.duration - age) / 0.40f, 0.0f, 1.0f);
+        const float eased = 1.0f - std::pow(1.0f - ease_smooth(inT), 3.0f);
+        const float w = textWidth(toastFont, fs * g_fontScale, item.text.c_str()) + pad * 2.0f + accentW;
+        const float offscreen = anchorRight ? disp.x + 28.0f * scale : -w - 28.0f * scale;
         const float restingX = anchorRight ? disp.x - margin - w : margin;
-        const float x = offscreen + (restingX - offscreen) * ease;
-        const float ty = y + (1.0f - ease) * 12.0f * scale;
+        const float x = offscreen + (restingX - offscreen) * eased;
+        const float ty = y + (1.0f - eased) * 10.0f * scale;
+        const float alpha = outT * eased;
+        const ImVec2 p0(x, ty), p1(x + w, ty + row);
 
-        rectangle(ImVec2(x, ty), ImVec2(w, row), withAlpha(unpackColor(g_guiStyle.palette[(int)ColorRole::ToastBg]), 0.92f * outT), 6.0f * scale);
-        rectangle(ImVec2(x, ty), ImVec2(barW, row), withAlpha(item.bar, outT), 3.0f * scale);
-        text(toastFont, font, item.text,
-             ImVec2(x + 14.0f * scale, ty + (row - font) * 0.5f),
-             withAlpha(unpackColor(g_guiStyle.palette[(int)ColorRole::ToastText]), outT));
+        // Drop shadow and body.
+        dl->AddRectFilled(ImVec2(p0.x + 2.0f * scale, p0.y + 3.0f * scale),
+                          ImVec2(p1.x + 2.0f * scale, p1.y + 3.0f * scale),
+                          IM_COL32(0, 0, 0, (int)(120.0f * alpha)), 5.0f * scale);
+        dl->AddRectFilled(p0, p1,
+                          withAlpha(unpackColor(g_guiStyle.palette[(int)ColorRole::ToastBg]), 0.95f * alpha).pack(),
+                          5.0f * scale);
+        dl->AddRect(p0, p1, IM_COL32(255, 255, 255, (int)(26.0f * alpha)), 5.0f * scale, 0, 1.0f);
+
+        // Accent strip on the left edge.
+        dl->AddRectFilled(p0, ImVec2(p0.x + accentW, p1.y),
+                          withAlpha(item.bar, alpha).pack(), 2.0f * scale);
+
+        // Label.
+        text(toastFont, fs, item.text,
+             ImVec2(p0.x + accentW + pad, p0.y + (row - fs) * 0.5f),
+             withAlpha(unpackColor(g_guiStyle.palette[(int)ColorRole::ToastText]), alpha));
+
+        // Thin progress bar along the bottom, filling left to right.
+        const float trackH = 2.0f * scale;
+        const float trackY = p1.y - trackH - 1.0f * scale;
+        const float trackX = p0.x + accentW + pad * 0.5f;
+        const float trackW = w - accentW - pad;
+        dl->AddRectFilled(ImVec2(trackX, trackY), ImVec2(trackX + trackW, trackY + trackH),
+                          IM_COL32(255, 255, 255, (int)(28.0f * alpha)), 1.0f * scale);
+        const float progress = std::clamp(age / item.duration, 0.0f, 1.0f);
+        if (progress > 0.0f)
+            dl->AddRectFilled(ImVec2(trackX, trackY),
+                              ImVec2(trackX + trackW * progress, trackY + trackH),
+                              withAlpha(item.bar, 0.85f * alpha).pack(), 1.0f * scale);
+
         y += row + gap;
     }
 }

@@ -5,9 +5,7 @@ def arr(name,data):
     for i in range(0,len(data),16):
         lines.append("        "+",".join("0x%02X"%b for b in data[i:i+16])+",")
     return "    inline constexpr unsigned char %s[] = {\n%s\n    };\n"%(name,"\n".join(lines))
-out=["#pragma once\n","// Embedded GUI assets. Generated from fonts/ and sfx/.\n","namespace embedded {\n"]
-font=open(os.path.join(root,"fonts","Metrophobic.ttf"),"rb").read()
-out.append(arr("metrophobic_ttf",font))
+out=["#pragma once\n","// Embedded GUI assets. Generated from sfx/.\n","namespace embedded {\n"]
 wavs={}
 for name in ("back","close","nav","open","select","updown"):
     wavs[name]=open(os.path.join(root,"sfx",name+".wav"),"rb").read()

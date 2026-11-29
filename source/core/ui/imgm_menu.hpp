@@ -39,6 +39,12 @@ inline void initialize() {
         ctx->ConfigNavWindowingWithGamepad = false;
 }
 
+inline ImFont* primaryFont() { return g_menu.Font.Primary; }
+inline void drawText(ImDrawList* dl, const char* text, ImVec2 pos, float size, ImU32 color) {
+    C_ImMMenuTextMultiColor label(text);
+    label.Draw(dl, g_menu.Font.Primary, size, pos, nullptr, color);
+}
+
 inline void drawToastsSafe() {
     // menu.hpp's toast helpers draw into the current window's draw list.
     // The render callback has no ImGui window open, so provide one.
@@ -61,8 +67,8 @@ inline void applyLayout() {
 
     // Native base raster sizes; config multipliers keep their defaults at
     // 16px body / 32px header, so text stays crisp instead of being upscaled.
-    const float bodyPx = 16.f * (s.fontBody / 0.34f);
-    const float titlePx = 32.f * (s.fontTitle / 0.68f);
+    const float bodyPx = 16.f * (s.fontBody / 0.34f) * deadops_ui::g_fontScale;
+    const float titlePx = 32.f * (s.fontTitle / 0.68f) * deadops_ui::g_fontScale;
     if (!g_menu.Font.AllLoaded()) return;
     g_menu.Font.IconsSize = bodyPx;
     g_menu.Font.PrimarySize = bodyPx;

@@ -37,6 +37,8 @@ int size() {
     return g_target;
 }
 
+int target() { return g_target; }
+
 void enforce() {
     for (uint64_t va : kGlobals) {
         uint64_t dvar = gm::dvarAt(va);

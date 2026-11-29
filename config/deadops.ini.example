@@ -14,7 +14,6 @@ fov_lock=1
 allow_analog=1
 t7_delay_ms=8000
 modern_menu=1
-font_face=1
 t9_delay_ms=10000
 t9_render=0
 # Lobby info panel. info_ip is read once at startup.

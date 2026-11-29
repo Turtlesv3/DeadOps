@@ -41,7 +41,7 @@ void configOptionName(int i, char* out, int cap) {
 void configOptionValue(int i, char* out, int cap) {
     switch (i) {
         case CFG_FONT:    snprintf(out, cap, "%.0f", g_cfg.fontSize); break;
-        case CFG_FONTFACE: snprintf(out, cap, "%s", (g_cfg.fontFace>=0 && g_cfg.fontFace<g_fontCount)?g_fontNames[g_cfg.fontFace]:"Default"); break;
+        case CFG_FONTFACE: snprintf(out, cap, "%s", "Base"); break;
         case CFG_POSX:    snprintf(out, cap, "%.0f", g_cfg.posX); break;
         case CFG_POSY:    snprintf(out, cap, "%.0f", g_cfg.posY); break;
         case CFG_WIDTH:   snprintf(out, cap, "%.0f", g_cfg.width); break;
@@ -129,13 +129,8 @@ void configOptionAdjustUnlocked(int i, int d) {
             if (g_cfg.fontSize > 40) g_cfg.fontSize = 40;
             applyFontSelection(); // live
             break;
-        case CFG_FONTFACE: {
-            if (g_fontCount > 0) {
-                g_cfg.fontFace = (g_cfg.fontFace + (d > 0 ? 1 : -1) + g_fontCount) % g_fontCount;
-                applyFontSelection(); // live
-            }
-            break;
-        }
+        case CFG_FONTFACE:
+            break; // one base face; kept only for ini compatibility
         case CFG_POSX:
             g_cfg.posX += d * 20.0f;
             if (g_cfg.posX < 0) g_cfg.posX = 0;
@@ -376,7 +371,6 @@ bool saveConfig() {
     SETOV("width", "%.0f", g_cfg.width);
     SETOV("height", "%.0f", g_cfg.height);
     SETOV("font_size", "%.0f", g_cfg.fontSize);
-    SETOV("font_face", "%d", g_cfg.fontFace);
     SETOV("opacity", "%.2f", g_cfg.opacity);
     SETOV("repeat_delay_ms", "%d", g_cfg.repeatDelayMs);
     SETOV("repeat_rate_ms", "%d", g_cfg.repeatRateMs);
@@ -563,7 +557,7 @@ OverlayConfig overlayLoadConfig() {
     c.width        = cf((float)config::real("overlay", "width", c.width), 420.0f, 1600.0f);
     c.height       = cf((float)config::real("overlay", "height", c.height), 380.0f, 1200.0f);
     c.fontSize     = cf((float)config::real("overlay", "font_size", c.fontSize), 12.0f, 40.0f);
-    c.fontFace     = ci(config::integer("overlay", "font_face", c.fontFace), 0, kMaxFonts - 1);
+    c.fontFace     = 0; // base face only; ini key kept for compatibility
     c.opacity      = cf((float)config::real("overlay", "opacity", c.opacity), 0.2f, 1.0f);
     c.repeatDelayMs = ci(config::integer("overlay", "repeat_delay_ms", c.repeatDelayMs), 50, 1000);
     c.repeatRateMs  = ci(config::integer("overlay", "repeat_rate_ms", c.repeatRateMs), 20, 400);

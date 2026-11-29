@@ -32,6 +32,7 @@
     <ClCompile Include="core\session_info.cpp" />
     <ClCompile Include="core\weapon.cpp" />
     <ClCompile Include="core\lobby.cpp" />
+    <ClCompile Include="core\t7_control.cpp" />
     <ClCompile Include="core\forcehost.cpp" />
     <!-- Detour engine (game-agnostic) -->
     <ClCompile Include="detour\detour.cpp" />
@@ -89,6 +90,7 @@
     <ClInclude Include="core\session_info.hpp" />
     <ClInclude Include="core\weapon.hpp" />
     <ClInclude Include="core\lobby.hpp" />
+    <ClInclude Include="core\t7_control.hpp" />
     <ClInclude Include="core\forcehost.hpp" />
     <ClInclude Include="core\embedded_assets.hpp" />
     <!-- Detour engine -->

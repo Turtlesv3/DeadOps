@@ -749,7 +749,6 @@ static void ensureDir(const char* path) {
 static void ensureDataLayout() {
     ensureDir("/data/DeadOps");
     ensureDir("/data/DeadOps/dump");
-    ensureDir("/data/DeadOps/fonts");
     for (const gameInfo& g : gameTable) ensureDir(g.folder);
     static const char* const kExtra[] = {
         "/data/DeadOps/t7/sp", "/data/DeadOps/t7/zm", "/data/DeadOps/t7/mp",

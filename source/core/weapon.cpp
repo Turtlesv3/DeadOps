@@ -94,8 +94,9 @@ static void resolve() {
     if (resolved == kCount) g_ready.store(true);
 }
 
-// Zero the recoil fields on every client record, as INFARCTED does. Runs from
-// the once-a-second enforce tick; no code patch and no per-frame work.
+// Zero the recoil fields on the local client only. The PS4 primary player is
+// client 0; splitscreen is not supported. Runs from the once-a-second enforce
+// tick; no code patch and no per-frame work.
 static void zeroKick() {
     uint64_t base = getBaseAddress();
     if (!base) return;
@@ -103,7 +104,7 @@ static void zeroKick() {
     if (!gm::read(base + kClientArrayGlobal, &clients, 8)) return;
     if (clients < 0x10000ull || clients >= 0x800000000000ull) return;
     static const uint8_t zeros[40] = {};
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 1; ++i) {
         uint64_t c = clients + (uint64_t)i * 570368ULL;
         for (size_t k = 0; k < 3; ++k)
             gm::write(c + kKickOffsets[k], zeros, kKickLengths[k]);

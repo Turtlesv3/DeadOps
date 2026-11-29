@@ -2,11 +2,10 @@
 
 #include <video_out.h>
 
-int render_context::sceVideoOutSubmitFlip_h(
+int render_context::sceVideoOutSubmitFlip_h(uint32_t videoOutHandle, uint32_t displayBufferIndex, uint32_t flipMode, int64_t flipArg)
+{
 	static bool s_loggedHook = false;
 	if (!s_loggedHook) { s_loggedHook = true; deadops_hook_log("flip hook: sceVideoOutSubmitFlip"); }
-uint32_t videoOutHandle, uint32_t displayBufferIndex, uint32_t flipMode, int64_t flipArg)
-{
 	if (flags & UnlockFps)
 		sceVideoOutSetFlipRate(videoOutHandle, 0);
 

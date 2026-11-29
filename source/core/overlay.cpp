@@ -378,46 +378,79 @@ static void renderCallback(int flipIndex) {
     static uint64_t s_weaponAt = 0;
     if (nowUs >= s_weaponAt) {
         weapon::enforce();
-        lobby::enforce();
         s_weaponAt = nowUs + 1000000;
-    }
-
-    // Persistent lobby info panel. Values are cached once a second; no memory
-    // scan runs inside the render loop.
-    if (g_cfg.infoOverlay) {
-        // Loading a ZM map tears down and rebuilds most of the session state.
-        // Do no dvar scanning or panel drawing until well after the first
-        // rendered frame, and never on a single-player target.
-        static uint64_t s_infoReadyAt = 0;
-        if (!s_infoReadyAt) s_infoReadyAt = nowUs + 3000000; // 3 s settle
-        const bool netTitle = g_game &&
-            (g_game->id == T6_ZM || g_game->id == T6_MP || isIw7());
-        if (nowUs >= s_infoReadyAt && netTitle) {
-        static uint64_t s_infoAt = 0;
-        if (nowUs >= s_infoAt) {
-            session::refresh();
-            s_infoAt = nowUs + 1000000;
-        }
-        const session::Info& si = session::get();
-        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_FirstUseEver);
-        ImGui::Begin("LOBBY INFO", nullptr,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
-        ImGui::TextColored(ImVec4(0.90f, 0.70f, 0.20f, 1.0f), "LOBBY INFO");
-        ImGui::Separator();
-        ImGui::Text("HOST   : %s", si.valid ? si.host : "n/a");
-        ImGui::Text("MAP    : %s", si.valid ? si.map : "n/a");
-        ImGui::Text("MODE   : %s", si.valid ? si.mode : "n/a");
-        ImGui::Text("PLAYERS: %d", si.players);
-        ImGui::Text("GAME   : %s", g_game ? g_game->label : "n/a");
-        ImGui::Text("BASE   : 0x%llX", (unsigned long long)si.base);
-        ImGui::Text("FH     : %s", forcehost::status());
-        ImGui::End();
-        }
     }
 
     // State is consumed even while hidden: close requests post req=2 and
     // reset the menu stack. The single window also animates toasts.
     deadops_ui::imgm::draw();
+
+    // Persistent lobby info panel. Drawn straight into ImGui's background
+    // draw list with the same base face as the menu, so it cannot be hidden
+    // by a collapsed window or a mismatched default font.
+    if (g_cfg.infoOverlay) {
+        const bool netTitle = g_game &&
+            (g_game->id == T6_ZM || g_game->id == T6_MP || isT5() || isIw7());
+        if (netTitle) {
+            static uint64_t s_infoAt = 0;
+            if (nowUs >= s_infoAt) {
+                session::refresh();
+                s_infoAt = nowUs + 1000000;
+            }
+            const session::Info& si = session::get();
+
+            ImFont* font = overlay::primaryFont();
+            if (!font) font = ImGui::GetIO().FontDefault;
+            if (font) {
+                const float fs = std::max(14.0f, g_cfg.fontSize);
+                const float pad = 12.0f;
+                const float lh = fs * 1.30f;
+                const float gap = 14.0f;
+                static const char* const labels[6] = {
+                    "HOST", "MAP", "MODE", "PLAYERS", "GAME", "FH"
+                };
+                char values[6][128];
+                snprintf(values[0], sizeof(values[0]), "%s", si.host[0] ? si.host : "n/a");
+                snprintf(values[1], sizeof(values[1]), "%s", si.map[0] ? si.map : "n/a");
+                snprintf(values[2], sizeof(values[2]), "%s", si.mode[0] ? si.mode : "n/a");
+                snprintf(values[3], sizeof(values[3]), "%d", si.players);
+                snprintf(values[4], sizeof(values[4]), "%s", g_game ? g_game->label : "n/a");
+                snprintf(values[5], sizeof(values[5]), "%s", forcehost::status());
+
+                float labelW = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, "LOBBY INFO").x;
+                float valueW = 0.0f;
+                for (int i = 0; i < 6; ++i) {
+                    labelW = std::max(labelW, font->CalcTextSizeA(fs, FLT_MAX, 0.0f, labels[i]).x);
+                    valueW = std::max(valueW, font->CalcTextSizeA(fs, FLT_MAX, 0.0f, values[i]).x);
+                }
+                const float width = pad * 2.0f + labelW + gap + valueW;
+                const float height = pad * 2.0f + lh * 7.0f;
+                const ImVec2 origin(20.0f, 20.0f);
+                ImDrawList* dl = ImGui::GetBackgroundDrawList();
+                dl->AddRectFilled(origin, origin + ImVec2(width, height),
+                                  IM_COL32(8, 8, 10, 235), 5.0f);
+                dl->AddRect(origin, origin + ImVec2(width, height),
+                            IM_COL32(150, 40, 40, 220), 5.0f, 0, 1.0f);
+                deadops_ui::imgm::drawText(dl, "LOBBY INFO",
+                    origin + ImVec2(pad, pad), fs, IM_COL32(225, 185, 90, 255));
+                const float valueX = pad + labelW + gap;
+                for (int i = 0; i < 6; ++i) {
+                    const float y = pad + lh * (i + 1);
+                    deadops_ui::imgm::drawText(dl, labels[i],
+                        origin + ImVec2(pad, y), fs, IM_COL32(135, 140, 150, 255));
+                    deadops_ui::imgm::drawText(dl, values[i],
+                        origin + ImVec2(valueX, y), fs, IM_COL32(240, 240, 240, 255));
+                }
+
+                static bool s_loggedPanel = false;
+                if (!s_loggedPanel) {
+                    s_loggedPanel = true;
+                    DO_INFO("overlay", "lobby panel %.0fx%.0f fs=%.0f host=%.24s players=%d fh=%s",
+                            width, height, fs, si.host, si.players, values[6]);
+                }
+            }
+        }
+    }
 
     render_context::end_frame();
 }
@@ -476,7 +509,6 @@ static void* init_thread(void*) {
                 fontsLoad(io);
 
                 deadops_ui::imgm::initialize();
-                if (g_cfg.fontFace < 0 || g_cfg.fontFace >= g_fontCount) g_cfg.fontFace = 0;
                 applyFontSelection();
                 deadops_ui::setCloseCallback(closeFromUiUnlocked);
                 // Match the configured visibility: enabled=0 starts hidden,

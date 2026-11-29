@@ -5,12 +5,8 @@
 
 namespace overlay {
 
-constexpr int kMaxFonts = 12;
-extern ImFont* g_fonts[kMaxFonts];
-extern char g_fontNames[kMaxFonts][64];
-extern int g_fontCount;
-
 void fontsLoad(ImGuiIO& io);
+ImFont* primaryFont();
 void applyFontSelection();
 ImFont* fontAt(int index);
 int currentFontFace();

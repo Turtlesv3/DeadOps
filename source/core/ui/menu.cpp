@@ -9,6 +9,7 @@
 #include "../definitions.hpp"
 #include "../config.hpp"
 #include "../forcehost.hpp"
+#include "../t7_control.hpp"
 #include "../weapon.hpp"
 #include "../lobby.hpp"
 #include "../../platform/goldhen.h"
@@ -132,7 +133,7 @@ void buildConfig(submenu& menu) {
 void buildGuiStyle(submenu& menu) {
     auto& s = g_guiStyle;
     menu.add<BreakOption>("GENERAL");
-    for (int cfg : {0, 1, 6}) {
+    for (int cfg : {0, 6}) {
         char name[128] = {};
         overlay::configOptionName(cfg, name, sizeof(name));
         menu.add<ConfigOption>(name, cfg);
@@ -405,7 +406,7 @@ public:
 class LobbySizeOption : public NumberOption<int> {
 public:
     static int& pending() {
-        static int value = lobby::size();
+        static int value = lobby::target();
         return value;
     }
     LobbySizeOption()
@@ -417,8 +418,30 @@ public:
     }
 };
 
+class T7ForceHostOption : public Option {
+public:
+    T7ForceHostOption() : Option("Force host", "Apply BO3 host-mode dvars.") {}
+    void action(eActionType t) override {
+        if (t != eActionType::Enter) return;
+        const bool ok = t7_control::forceHost();
+        toast(ok ? "Host mode applied" : "Host mode failed",
+              ok ? toastGood() : toastBad(), 2.0f);
+    }
+};
+
+class T7ForceStartOption : public Option {
+public:
+    T7ForceStartOption() : Option("Force start", "Queue lobbyLaunchGame in BO3.") {}
+    void action(eActionType t) override {
+        if (t != eActionType::Enter) return;
+        const bool ok = t7_control::forceStart();
+        toast(ok ? "Start queued" : "Start failed",
+              ok ? toastGood() : toastBad(), 2.0f);
+    }
+};
+
 void buildSession(submenu& menu) {
-    if (!console::available()) {
+    if (!console::available() && !t7_control::available()) {
         menu.add<BreakOption>("SESSION UNAVAILABLE");
         return;
     }
@@ -445,6 +468,11 @@ void buildSession(submenu& menu) {
             g_rebuildPending = true;
         });
     }
+    if (t7_control::available()) {
+        menu.add<BreakOption>("BO3");
+        menu.add<T7ForceHostOption>();
+        menu.add<T7ForceStartOption>();
+    }
     if (forcehost::supported()) {
         menu.add<BreakOption>("HOST");
         menu.add<ForceHostOption>();
@@ -454,8 +482,10 @@ void buildSession(submenu& menu) {
         menu.add<BreakOption>("AIM");
         menu.add<NoAimOption>();
     }
-    menu.add<BreakOption>("MAP");
-    menu.add<SubmenuOption>("Cycle map", &g_cycleMap);
+    if (console::available()) {
+        menu.add<BreakOption>("MAP");
+        menu.add<SubmenuOption>("Cycle map", &g_cycleMap);
+    }
 }
 
 class CycleTypeOption : public baseOption {

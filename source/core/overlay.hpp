@@ -60,6 +60,7 @@ void publishPadConfig();
 bool isOpenBindPressed(uint32_t buttons, int touchNum);
 
 // Font face accessor for the ImGui menu (index into loaded fonts).
+ImFont* primaryFont(); // ImGuiMMenu's base face; used for every overlay window
 ImFont* fontAt(int index);
 int currentFontFace();
 // Whether analog stick/trigger input should pass through while the menu is open.
