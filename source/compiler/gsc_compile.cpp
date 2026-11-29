@@ -52,15 +52,18 @@ extern "C" const void* GSC_CompileT6(const char* name, const void* src, size_t s
     const char* stage = "setup";
     try
     {
-        // Parsing dom.gsc (~10k statements) needs the largest contiguous heap
-        // block of the batch. The shared context still holds the previous
-        // script's AST and its 1 MB assembler writer; drop both before a big
-        // parse so the AST allocator gets that block back.
-        if (srcLen > 200000 && g_ctx)
+        // Each parse leaves AST nodes and assembly state in the shared context.
+        // Reset it periodically so a long validation pass cannot exhaust the
+        // game's heap. Eight is small enough to bound growth, large enough to
+        // avoid churning a context per file.
+        static int sinceReset = 0;
+        if (g_ctx && ++sinceReset >= 8)
         {
+            g_ctx->cleanup();
             g_ctx.reset();
             g_out.clear();
             g_out.shrink_to_fit();
+            sinceReset = 0;
         }
 
         auto& ctx = ensure_context();
