@@ -10,8 +10,7 @@
 #include "utils/writer.hpp"
 #include "misc/arc.hpp"
 
-// The platform, magic and opcode declarations come first: assembler.hpp and
-// disassembler.hpp below hold a platform member.
+// The platform, magic and opcode declarations come first.
 namespace xsk::arc::t6
 {
     // Which build a script is for. The header bytes are the same everywhere
@@ -188,8 +187,6 @@ namespace xsk::arc::t6
 }
 
 #include "assembler.hpp"
-#include "disassembler.hpp"
 #include "compiler.hpp"
-#include "decompiler.hpp"
 #include "resolver.hpp"
 #include "context.hpp"

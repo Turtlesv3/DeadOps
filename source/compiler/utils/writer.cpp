@@ -224,7 +224,7 @@ auto writer::seek(u32 size) -> void
 
 auto writer::seek_neg(u32 size) -> void
 {
-    if (pos_ - size >= 0) pos_ -= size;
+    if (size <= pos_) pos_ -= size;
 }
 
 auto writer::align(u32 size) -> u32

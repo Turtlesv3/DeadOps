@@ -547,6 +547,19 @@ static const gameInfo* detectGameByTitleId(const char* titleId)
     if (!strncmp(titleId, "CUSA047", 7) || !strncmp(titleId, "CUSA048", 7))
         return gameById(IW7_ZM);
 
+    // Black Ops 1 (PS4 2026 release). Without this, the generic 0x31 asset
+    // scan falls through and misreports BO1 as T6_ZM.
+    if (!strncmp(titleId, "CUSA57547", 9) || !strncmp(titleId, "CUSA58530", 9) ||
+        !strncmp(titleId, "CUSA59244", 9)) {
+        for (const gameInfo& e : gameTable) {
+            if (e.id != T5_CP && e.id != T5_MP) continue;
+            const uintptr_t a = rebaseAddress(e.detect);
+            if (hasValidOffset(a) && safeStrStr(a, "ui_multiplayer"))
+                return &e;
+        }
+        return gameById(T5_CP);
+    }
+
     // Black Ops 4
     if (!strncmp(titleId, "CUSA111", 7) || !strncmp(titleId, "CUSA112", 7))
         return gameById(T8);
@@ -684,6 +697,7 @@ void detectAndNotifyGame()
     dbgPrint("[detect] DeadOps auto-detect v3 (SPT-aware)");
 
     char reportTitleId[32] = {0};
+    char procName[64] = {0};
 
     // PRIMARY: ask GoldHEN directly for the running process title ID. This is
     // the single authoritative detection source — it works even when param.sfo
@@ -694,8 +708,16 @@ void detectAndNotifyGame()
         memset(&pi, 0, sizeof(pi));
         if (gh_proc_info(&pi) == 0 && pi.titleid[0]) {
             snprintf(reportTitleId, sizeof(reportTitleId), "%s", pi.titleid);
-            dbgPrint("[detect] proc_info TITLE_ID = %s", pi.titleid);
+            snprintf(procName, sizeof(procName), "%s", pi.name);
+            dbgPrint("[detect] proc_info TITLE_ID = %s NAME = %s", pi.titleid, pi.name);
             if (const gameInfo* detected = detectGameByTitleId(pi.titleid)) {
+                // CUSA000* covers SP/ZM/MP. The process module name is the
+                // authoritative mode discriminator (codsp/codzm/codmp).
+                if (detected->id == T6_ZM && procName[0]) {
+                    if (strstr(procName, "zm"))       detected = gameById(T6_ZM);
+                    else if (strstr(procName, "mp"))  detected = gameById(T6_MP);
+                    else if (strstr(procName, "sp"))  detected = gameById(T6_SP);
+                }
                 g_game = detected;
                 dbgPrint("[detect] matched game by title ID: %s", g_game->label);
             } else {
@@ -714,6 +736,18 @@ void detectAndNotifyGame()
             snprintf(reportTitleId, sizeof(reportTitleId), "%s", titleId);
             dbgPrint("[detect] TITLE_ID (param.sfo) = %s", titleId);
             if (const gameInfo* detected = detectGameByTitleId(titleId)) {
+                if (detected->id == T6_ZM) {
+                    // No proc_info name here: fall back to the per-mode ELF
+                    // string markers used by the T6 detection table.
+                    for (const gameInfo& e : gameTable) {
+                        if (e.id != T6_SP && e.id != T6_ZM && e.id != T6_MP) continue;
+                        uintptr_t a = rebaseAddress(e.detect);
+                        if (hasValidOffset(a) && safeStrStr(a, "ui_multiplayer")) {
+                            detected = &e;
+                            break;
+                        }
+                    }
+                }
                 g_game = detected;
                 dbgPrint("[detect] matched game by title ID: %s", g_game->label);
             }

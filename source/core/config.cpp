@@ -24,6 +24,7 @@ namespace config
     static std::vector<Entry> g_entries;
     static int64_t g_mtime = 0;
     static bool g_loaded = false;
+    static bool g_firstBoot = false;
     static std::atomic<uint64_t> g_revision{0};
 
     static bool ieq(const std::string& a, const std::string& b) {
@@ -62,6 +63,8 @@ namespace config
     static void parseBuffer(char* text) {
         std::string section;
         char* cursor = text;
+        if ((unsigned char)cursor[0] == 0xEF && (unsigned char)cursor[1] == 0xBB &&
+            (unsigned char)cursor[2] == 0xBF) cursor += 3; // UTF-8 BOM before a section
         while (cursor && *cursor) {
             char* line = cursor;
             char* nl = strchr(line, '\n');
@@ -89,6 +92,8 @@ namespace config
             char* value = eq + 1;
             iniTrim(key);
             iniTrim(value);
+            char* semi = strchr(value, ';'); // inline comments, same as IniParser
+            if (semi) { *semi = '\0'; iniTrim(value); }
             if (!*key) continue;
 
             // BOM from Windows-created ini files.
@@ -108,14 +113,14 @@ namespace config
 
     // Caller holds g_configLock.
     static bool saveUnlocked() {
-        int fd = sceKernelOpen(kConfigPath,
+        static constexpr const char* kTmpPath = "/data/DeadOps/deadops.ini.tmp";
+        int fd = sceKernelOpen(kTmpPath,
             SCE_KERNEL_O_WRONLY | SCE_KERNEL_O_CREAT | SCE_KERNEL_O_TRUNC, 0777);
         if (fd < 0) {
-            DO_ERR("config", "cannot open %s for write (rc=%d)", kConfigPath, fd);
+            DO_ERR("config", "cannot open %s for write (rc=%d)", kTmpPath, fd);
             return false;
         }
 
-        std::string current;
         auto writeLine = [&](const char* s) -> bool {
             const int len = (int)strlen(s);
             int off = 0;
@@ -123,7 +128,7 @@ namespace config
                 int n = sceKernelWrite(fd, s + off, len - off);
                 if (n <= 0) {
                     DO_ERR("config", "write to %s failed at offset %d (rc=%d)",
-                        kConfigPath, off, n);
+                        kTmpPath, off, n);
                     return false;
                 }
                 off += n;
@@ -150,6 +155,10 @@ namespace config
         }
 
         sceKernelClose(fd);
+        if (sceKernelRename(kTmpPath, kConfigPath) < 0) {
+            DO_ERR("config", "cannot replace %s with %s", kConfigPath, kTmpPath);
+            return false;
+        }
         g_mtime = fileMtime();
         g_revision.fetch_add(1, std::memory_order_acq_rel);
         return true;
@@ -166,7 +175,7 @@ namespace config
         if (!text) {
             // Only create the file when it genuinely does not exist. A read
             // failure on an existing file must never O_TRUNC it to empty.
-            if (absent) saveUnlocked();
+            if (absent) { g_firstBoot = true; saveUnlocked(); }
             else DO_ERR("config", "read failed for %s - keeping defaults", kConfigPath);
         } else {
             parseBuffer(text);
@@ -178,29 +187,26 @@ namespace config
     }
 
     void reloadIfChanged() {
+        // Read and parse under one lock: a save() between fileMtime() and the
+        // parse used to be overwritten by the older text we had just read.
+        std::lock_guard<std::mutex> lock(g_configLock);
         const int64_t m = fileMtime();
-        if (m == 0) return;
-        {
-            std::lock_guard<std::mutex> lock(g_configLock);
-            if (m == g_mtime) return;
-        }
-
+        if (m == 0 || m == g_mtime) return;
         size_t len = 0;
         char* text = readWholeFile(kConfigPath, &len, 512 * 1024);
         if (!text) {
             DO_WARN("config", "reload read failed for %s - keeping live settings", kConfigPath);
-            return; // keep the live settings and retry on the next call
+            return;
         }
-
-        std::lock_guard<std::mutex> lock(g_configLock);
         g_entries.clear();
         parseBuffer(text);
         free(text);
-        // Only consume the edit once the new data is fully parsed.
         g_mtime = m;
         g_revision.fetch_add(1, std::memory_order_acq_rel);
         logPrint("[config] ", "reloaded %s (%zu setting(s))", kConfigPath, g_entries.size());
     }
+
+    bool firstBoot() { return g_firstBoot; }
 
     uint64_t revision() { return g_revision.load(std::memory_order_acquire); }
 
@@ -220,13 +226,13 @@ namespace config
         const char* v = str(section, key, nullptr);
         if (!v || !*v) return def;
         char* end = nullptr;
-        long n = strtol(v, &end, 0);
+        long n = strtol(v, &end, 10); // decimal only; leading zeros are not octal
         return end && *end ? def : (int)n;
     }
 
     bool boolean(const char* section, const char* key, bool def) {
         const char* v = str(section, key, nullptr);
-        if (!v) return def;
+        if (!v || !*v) return def;
         return !strcmp(v, "1") || !strcasecmp(v, "true") || !strcasecmp(v, "yes") || !strcasecmp(v, "on");
     }
 

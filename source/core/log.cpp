@@ -27,8 +27,6 @@ namespace deadops
 
 			struct RingEntry
 			{
-				uint64_t timeUs;
-				uint32_t threadId;
 				Level level;
 				char tag[24];
 				char text[kMsgCap];
@@ -182,11 +180,7 @@ namespace deadops
 
 			void formatEntry(char* out, size_t cap, const RingEntry& e)
 			{
-				uint64_t sec = e.timeUs / 1000000ULL;
-				uint64_t us = e.timeUs % 1000000ULL;
-				snprintf(out, cap, "[+%06llu.%06llu][tid=%04X][%s][%s] %s\n",
-					(unsigned long long)sec, (unsigned long long)us,
-					e.threadId & 0xFFFFu, levelName(e.level), e.tag, e.text);
+				snprintf(out, cap, "[%s][%s] %s\n", levelName(e.level), e.tag, e.text);
 			}
 
 			void recentToTextLocked(char* out, size_t cap)
@@ -280,15 +274,11 @@ namespace deadops
 			vsnprintf(body, sizeof(body), fmt ? fmt : "", va);
 			body[sizeof(body) - 1] = '\0';
 
-			uint64_t now = sceKernelGetProcessTime();
-			uint32_t tid = (uint32_t)(uintptr_t)scePthreadSelf() & 0xFFFFu;
 			const char* safeTag = tag ? tag : "core";
 
 			{
 				std::lock_guard<std::mutex> lock(g_lock);
 				RingEntry& e = g_ring[g_ringNext++ % kRingCap];
-				e.timeUs = now;
-				e.threadId = tid;
 				e.level = lvl;
 				snprintf(e.tag, sizeof(e.tag), "%s", safeTag);
 				snprintf(e.text, sizeof(e.text), "%s", body);
@@ -301,10 +291,8 @@ namespace deadops
 
 			char line[kLineCap];
 			size_t used = 0;
-			append(line, sizeof(line), used, "[+%06llu.%06llu][tid=%04X][%s][%s] %s\n",
-				(unsigned long long)(now / 1000000ULL),
-				(unsigned long long)(now % 1000000ULL),
-				tid, levelName(lvl), safeTag, body);
+			append(line, sizeof(line), used, "[%s][%s] %s\n",
+				levelName(lvl), safeTag, body);
 			if (used == 0) return;
 
 			std::lock_guard<std::mutex> lock(g_lock);
@@ -467,12 +455,21 @@ namespace deadops
 				{"overlay", "enabled"}, {"overlay", "font_size"},
 				{"overlay", "fov"}, {"overlay", "fov_lock"},
 				{"overlay", "width"}, {"overlay", "height"},
-				{"overlay", "opacity"}, {"overlay", "accent_hue"},
-				{"overlay", "rainbow"}, {"overlay", "open_bind"},
+				{"overlay", "pos_x"}, {"overlay", "pos_y"},
+				{"overlay", "font_face"}, {"overlay", "info_overlay"},
+				{"overlay", "info_ip"},
+				{"overlay", "opacity"},
+				{"overlay", "open_bind"},
 				{"overlay", "allow_analog"}, {"overlay", "modern_menu"},
 				{"overlay", "repeat_delay_ms"}, {"overlay", "repeat_rate_ms"},
 				{"overlay", "t7_delay_ms"}, {"overlay", "t9_delay_ms"},
 				{"overlay", "t9_render"}, {"overlay", "cbuf_rva"},
+				{"gui", "pos_x"}, {"gui", "pos_y"},
+				{"gui", "width"}, {"gui", "padding"},
+				{"gui", "header_size"}, {"gui", "option_size"},
+				{"gui", "font_body"}, {"gui", "font_title"},
+				{"gui", "color_schema"}, {"gui", "color_edited"},
+				{"probe", "statprobe"}, {"sprx", "hudelems"},
 			};
 			for (const auto& kv : kKeys)
 			{

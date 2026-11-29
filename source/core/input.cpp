@@ -20,8 +20,6 @@
 #include <user_service.h>
 
 
-// backend data. Our scePadReadState hook sees the real frame state, so mirror it
-// there or ImGui navigation never sees a controller.
 #include <liborbisrender.h>
 
 // Shutdown coordination shared with main.cpp. Defined there; the pad hook
@@ -67,15 +65,16 @@ static ScePthreadMutex g_menuLock;
 // Separate from g_menuLock: setMessage() is called from paths that already
 // hold g_menuLock, so reusing it would self-deadlock.
 static ScePthreadMutex g_messageLock;
+static void setMessage(const char* fmt, ...);
 static bool g_locksInitialized = false;
-static ScriptItem g_items[64];
+static ScriptItem g_items[256];
 static int g_itemCount = 0;
 
 // Folder-scan items are rebuilt from disk on every refresh. Keep the enabled
 // state beside them so a reload cannot silently re-arm a script the user
 // turned off, and so nothing is injected until it is explicitly enabled.
 struct PathState { char path[512]; bool enabled; };
-static PathState g_pathStates[64];
+static PathState g_pathStates[256];
 static int g_pathStateCount = 0;
 
 static bool pathEnabled(const char* path) {
@@ -127,12 +126,17 @@ static void blockGameInput(ScePadData* data) {
 }
 
 // Block the game's pad only while the on-screen overlay owns the controller.
+// Buttons that closed the menu are swallowed until they are physically
+// released, so CIRCLE (or the open bind) cannot leak into the game on the
+// frame after the overlay hides.
+static uint32_t g_swallowMask = 0;
+static int g_swallowTouch = 0;
+
 static bool shouldBlockForMenu() {
     // Game input is blocked ONLY while the on-screen overlay is visible (the
     // menu owns the controller in that mode). When the overlay is hidden, game
-    // input is never touched â€” holding LB / any button during gameplay is 100%
-    // passed through to the game. The only out-of-overlay action is L1+TRIANGLE
-    // to re-open, which needs no input suppression.
+    // input is never touched - holding LB / any button during gameplay is 100%
+    // passed through to the game; only the configurable open bind re-opens.
     return overlay::isVisible();
 }
 
@@ -192,7 +196,7 @@ struct SceKernelDirentMenu {
 // collects every discovered script path here; enabling the group flags all of
 // them active so the asset detour compiles/injects each file when the game
 // asks for it. No per-file enable/disable in the GUI.
-static char g_groupPaths[64][512];
+static char g_groupPaths[256][512];
 static int g_groupPathCount = 0;
 static bool g_inGroupFolder = false;
 
@@ -202,7 +206,7 @@ static bool g_inGroupFolder = false;
 static char g_groupStrip[128] = { 0 };
 
 struct GroupOverride { char asset[512]; char disk[512]; };
-static GroupOverride g_groupOverrides[64];
+static GroupOverride g_groupOverrides[256];
 static int g_groupOverrideCount = 0;
 
 static bool isAssetRootFolder(const char* n) {
@@ -215,13 +219,38 @@ static bool isAssetRootFolder(const char* n) {
     return false;
 }
 
+// The engine asks for script assets without the file extension ("maps/
+// mod_cabcon/_load_utilies"), while our override table stores the disk name
+// with ".gsc"/".csc". Compare on the normalized stem so both forms resolve,
+// and treat "\\" and "/" as the same separator.
+static bool sameAssetName(const char* a, const char* b) {
+    if (!a || !b) return false;
+    auto stemLen = [](const char* s) {
+        size_t n = strlen(s);
+        static const char* exts[] = { ".gscc", ".gsc", ".csc" };
+        for (const char* e : exts) {
+            size_t m = strlen(e);
+            if (n >= m && !strcasecmp(s + n - m, e)) { n -= m; break; }
+        }
+        return n;
+    };
+    size_t na = stemLen(a), nb = stemLen(b);
+    if (na != nb) return false;
+    for (size_t i = 0; i < na; ++i) {
+        char ca = a[i] == '\\' ? '/' : a[i];
+        char cb = b[i] == '\\' ? '/' : b[i];
+        if (tolower((unsigned char)ca) != tolower((unsigned char)cb)) return false;
+    }
+    return true;
+}
+
 bool getGroupOverride(const char* assetName, char* out, int cap) {
     if (!assetName || !out || cap <= 0) return false;
     // refresh() rebuilds this table on the pad hook; the DB hook reads it
     // here. Keep count and entries from the same generation.
     scePthreadMutexLock(&g_menuLock);
     for (int i = 0; i < g_groupOverrideCount; ++i) {
-        if (!strcasecmp(g_groupOverrides[i].asset, assetName)) {
+        if (sameAssetName(g_groupOverrides[i].asset, assetName)) {
             snprintf(out, (size_t)cap, "%s", g_groupOverrides[i].disk);
             scePthreadMutexUnlock(&g_menuLock);
             return true;
@@ -362,8 +391,10 @@ static void scanFolder(const char* folder) {
     scanTree(folder, "", 0, false, "");
 }
 
+
 void refresh() {
-    config::reloadIfChanged(); // pick up deadops.ini edits without a reload
+    // Config reload is owned by the overlay render thread (always running).
+    // This function only reads the live settings.
     if (!g_game) return;
     static int s_lastLoggedCount = -1;
     scePthreadMutexLock(&g_menuLock);
@@ -444,7 +475,8 @@ void refresh() {
         g_itemCount = 0;
         scanFolder(g_game->folder);
 
-        if (g_groupPathCount > 0) {
+        if (g_groupPathCount > 0 &&
+            g_itemCount < (int)(sizeof(g_items) / sizeof(g_items[0]))) {
             ScriptItem* item = &g_items[g_itemCount++];
             snprintf(item->path, sizeof(item->path), "%s/maps", g_game->folder);
             snprintf(item->display, sizeof(item->display), "INJECT ALL (%d files)",
@@ -467,8 +499,8 @@ void refresh() {
     else
         g_selected = 0;
 
-    // Only log the menu count when it actually changes â€” refresh runs on every
-    // CIRCLE press, so logging unconditionally flooded the log.
+    // Only log the menu count when it changes; unconditional logging flooded the log.
+
     if (g_itemCount != s_lastLoggedCount) {
         menuLog("%d menu(s) configured", g_itemCount);
         s_lastLoggedCount = g_itemCount;
@@ -492,8 +524,13 @@ static void syncAppliedStatesLocked() {
     }
 }
 
+// Set by injectSelected() so the toast reports the real compile result instead
+// of the group's unconditional "active" flag.
+static char g_lastInjectResult[128] = "";
+
 static void injectSelected() {
     MenuLock lock(g_menuLock);
+    g_lastInjectResult[0] = '\0';
     if (g_itemCount == 0 || g_selected >= g_itemCount) return;
     ScriptItem* item = &g_items[g_selected];
     if (isT7() && item->configIndex >= 0) {
@@ -503,6 +540,7 @@ static void injectSelected() {
         bool ok = t7_spt::applyMenu(item->configIndex, status, sizeof(status));
         syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
+        snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%s", ok ? "OK" : "FAILED: see log");
     } else if (isT8() && item->configIndex >= 0) {
         t8::reloadConfig();
         t8::logStatus();
@@ -510,6 +548,7 @@ static void injectSelected() {
         bool ok = t8::apply(item->configIndex, status, sizeof(status));
         syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
+        snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%s", ok ? "OK" : "FAILED: see log");
     } else if (isT9() && item->configIndex >= 0) {
         // reloadConfig() re-reads the staged file and compares its content hash,
         // then reinstalls if it changed. apply() alone would reuse stale bytes.
@@ -519,6 +558,7 @@ static void injectSelected() {
         bool ok = t9::apply(item->configIndex, status, sizeof(status));
         syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
+        snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%s", ok ? "OK" : "FAILED: see log");
     } else if (isIw7() && item->configIndex >= 0) {
         iw7::reloadConfig();
         iw7::logStatus();
@@ -526,41 +566,24 @@ static void injectSelected() {
         bool ok = iw7::apply(item->configIndex, status, sizeof(status));
         syncAppliedStatesLocked();
         menuLog("inject %s: %s (%s)", item->display, ok ? "OK" : "FAILED", status);
+        snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%s", ok ? "OK" : "FAILED: see log");
     } else {
         // Every T5/T6 inject must re-read from disk. Bump the cache generation
         // so the lazy detour cannot serve bytes compiled before this edit.
         invalidateScriptCache();
         if (item->group) {
-            int okCount = 0;
-            int precompiled = 0;
-            int willCompile = 0;
-            for (int i = 0; i < g_groupPathCount; ++i) {
-                const char* path = g_groupPaths[i];
-                const char* base = strrchr(path, '/');
-                base = base ? base + 1 : path;
+            // Compile-on-demand only. Eagerly compiling a whole 98-file tree on
+            // the pad thread exhausted the game's heap and killed the session
+            // right after the batch. The detour already compiles each file in
+            // a guarded path when the engine asks for it, and returns the
+            // original asset on failure, so validation here is redundant.
+            for (int i = 0; i < g_groupPathCount; ++i)
+                setPathEnabled(g_groupPaths[i], true);
 
-                // A file with the compiled GSC magic goes in as-is. A text
-                // source is validated now, then compiled by the detour when
-                // the game requests that asset.
-                if (isCompiledGsc(path)) {
-                    ++okCount;
-                    ++precompiled;
-                    menuLog("  %s -> PRECOMPILED", base);
-                } else {
-                    char status[256];
-                    if (compileSourceNow(path, base, status, sizeof(status))) {
-                        ++okCount;
-                        ++willCompile;
-                        menuLog("  %s -> WILL COMPILE (%s)", base, status);
-                    } else {
-                        menuLog("  %s -> FAILED: %s", base, status);
-                    }
-                }
-                setPathEnabled(path, true);
-            }
             item->active = true;
-            menuLog("enabled INJECT ALL: %d/%d ok (%d precompiled, %d will compile)",
-                    okCount, g_groupPathCount, precompiled, willCompile);
+            menuLog("enabled INJECT ALL: %d path(s), lazy compile", g_groupPathCount);
+            snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%d path(s)",
+                     g_groupPathCount);
             return;
         }
         // T5/T6 folder-scan mode. If this is an uncompiled source file, compile
@@ -575,11 +598,13 @@ static void injectSelected() {
             item->active = ok;
             setPathEnabled(item->path, item->active);
             if (ok) item->compiled = true;
+            snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "%s", ok ? "OK" : "FAILED: see log");
             menuLog("inject %s: %s", item->display, status);
             return;
         }
         item->active = true;
         setPathEnabled(item->path, true);
+        snprintf(g_lastInjectResult, sizeof(g_lastInjectResult), "OK");
         menuLog("enabled: %s", item->display);
     }
 }
@@ -619,7 +644,7 @@ static void unloadSelected() {
     }
 }
 
-// Hooked scePadReadState â€” called by the game with its own handle/data.
+// Hooked scePadReadState - called by the game with its own handle/data.
 // (Named scePadReadState_h to match the createDetour macro.)
 static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
     PadInFlightGuard inFlight;
@@ -644,7 +669,6 @@ static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
     // are about to be destroyed). The real pad state still passes through.
     if (g_shuttingDown.load(std::memory_order_acquire) || !g_initialized) return ret;
 
-    console::tick(); // always runs, even if overlay rendering is stalled
     if (isT7()) t7_spt::tick(); // silently re-resolve the SPT slot until ready
 
     uint32_t buttons = data->buttons;
@@ -663,16 +687,21 @@ static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
     bool bindBefore = overlay::isOpenBindPressed(g_prevButtons, g_prevTouch);
     bool bindEdge = bindNow && !bindBefore;
 
-    // T9 injection is now driven from the ImGui overlay (Scripts tab), same as
-    // the other games. The old T2 two-finger "inject without GUI" fallback was
-    // removed - it conflicted with the overlay's input and is no longer needed.
 
+    const bool circleEdge = (buttons & 0x2000) && !(g_prevButtons & 0x2000);
     if (bindEdge && overlay::isActive()) {
+        const bool wasOpen = ovlVisible;
         overlay::toggle(); // open <-> close with the same combo
+        if (wasOpen) {
+            const overlay::OpenBind bind = overlay::getOpenBind();
+            g_swallowMask |= buttons & bind.buttons;
+            if (bind.touches) g_swallowTouch = touchNum;
+        }
     }
     else if (ovlVisible) {
         // The overlay owns all input while visible (tabs, config, actions).
         overlay::handlePadInput(buttons, g_prevButtons, touchNum);
+        if (circleEdge) g_swallowMask |= 0x2000; // CIRCLE backs out / closes
     }
 
     // Swallow pad state while the overlay owns the controller so navigating
@@ -680,7 +709,14 @@ static int32_t scePadReadState_h(int32_t handle, ScePadData* data) {
     // the real (unblocked) buttons captured before this point.
     if (shouldBlockForMenu()) {
         blockGameInput(data);
+    } else if (g_swallowMask) {
+        // Menu just closed: keep swallowing the closing button until release.
+        data->buttons &= ~g_swallowMask;
+        if (g_swallowTouch && data->touchData.touchNum == g_swallowTouch)
+            data->touchData.touchNum = 0;
     }
+    g_swallowMask &= buttons; // drop bits that have been released
+    if (!buttons && !touchNum) g_swallowTouch = 0;
 
     g_prevButtons = buttons;
     g_prevTouch = touchNum;
@@ -717,9 +753,7 @@ void init() {
     refresh();
 
     createDetour(scePadReadState, (uint64_t)(uintptr_t)scePadReadState);
-    if (scePadReadState_s)
-        menuLog("scePadReadState hooked (orig=%p)", (void*)scePadReadState_s);
-    else
+    if (!scePadReadState_s)
         DO_ERR("input", "scePadReadState hook FAILED");
 
     // Snapshot the configured script paths for bug reports. The menu list is
@@ -821,13 +855,20 @@ void overlayInject() {
         scePthreadMutexUnlock(&g_menuLock);
     }
     injectSelected();
-    bool ok = false;
-    if (idx >= 0) {
-        scePthreadMutexLock(&g_menuLock);
-        ok = g_items[idx].active;
-        scePthreadMutexUnlock(&g_menuLock);
+    char result[128];
+    scePthreadMutexLock(&g_messageLock);
+    snprintf(result, sizeof(result), "%s", g_lastInjectResult);
+    scePthreadMutexUnlock(&g_messageLock);
+    if (!result[0]) {
+        bool ok = false;
+        if (idx >= 0) {
+            scePthreadMutexLock(&g_menuLock);
+            ok = g_items[idx].active;
+            scePthreadMutexUnlock(&g_menuLock);
+        }
+        snprintf(result, sizeof(result), "%s", ok ? "OK" : "FAILED");
     }
-    setMessage("Inject %s : %s", name, ok ? "OK" : "FAILED");
+    setMessage("Inject %s : %s", name, result);
 }
 
 void overlayUnload() {

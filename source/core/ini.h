@@ -8,7 +8,7 @@
 //
 // The parser owns the buffer (freed in the destructor) and NUL-terminates
 // key/value pairs in place, so returned pointers are valid until the next
-// next() call or destruction.
+// call to next() or destruction.
 class IniParser {
 public:
     // Takes ownership of `buffer` (allocated with malloc / readWholeFile).

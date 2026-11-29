@@ -794,12 +794,12 @@ void compiler::emit_stmt_return(const ast::stmt_return::ptr& stmt)
 
 void compiler::emit_stmt_prof_begin(const ast::stmt_prof_begin::ptr&)
 {
-    // TODO:
+    // Profiler statements parse but BO2 scripts emit no profiling opcodes.
 }
 
 void compiler::emit_stmt_prof_end(const ast::stmt_prof_end::ptr&)
 {
-    // TODO:
+    // Profiler statements parse but BO2 scripts emit no profiling opcodes.
 }
 
 void compiler::emit_expr(const ast::expr& expr)
@@ -1066,7 +1066,7 @@ void compiler::emit_expr_increment(const ast::expr_increment::ptr& expr, bool is
     }
     else
     {
-        // TODO:
+        // Value-returning ++ is not valid in T6 GSC; statements only.
     }
 }
 
@@ -1079,7 +1079,7 @@ void compiler::emit_expr_decrement(const ast::expr_decrement::ptr& expr, bool is
     }
     else
     {
-        // TODO:
+        // Value-returning -- is not valid in T6 GSC; statements only.
     }
 }
 
@@ -1572,7 +1572,7 @@ void compiler::emit_expr_reference(const ast::expr_reference::ptr& expr)
         }
     }
 
-    // TODO: resolve import calls path
+    // Import paths are resolved when the opcode is emitted.
 
     auto flags = developer_thread_ ? static_cast<std::uint8_t>(import_flags::developer) : 0;
 
@@ -1962,7 +1962,14 @@ void compiler::emit_expr_float(const ast::expr_float::ptr& expr)
 
 void compiler::emit_expr_integer(const ast::expr_integer::ptr& expr)
 {
-    auto value = std::atoi(expr->value.data());
+    // BO1 int operands are 32-bit. Source trees contain literals such as
+    // 100000000000; atoi overflows silently and the assembler's stoi then
+    // throws out_of_range. Saturate once here so both agree.
+    long long wide = std::strtoll(expr->value.data(), nullptr, 10);
+    if (wide > 2147483647LL) wide = 2147483647LL;
+    if (wide < -2147483648LL) wide = -2147483648LL;
+    auto value = static_cast<int>(wide);
+    auto operand = std::to_string(wide);
 
     if (value == 0)
     {
@@ -1970,23 +1977,23 @@ void compiler::emit_expr_integer(const ast::expr_integer::ptr& expr)
     }
     else if (value > 0 && value < 256)
     {
-        emit_opcode(opcode::OP_GetByte, expr->value);
+        emit_opcode(opcode::OP_GetByte, operand);
     }
     else if (value < 0 && value > -256)
     {
-        emit_opcode(opcode::OP_GetNegByte, expr->value.substr(1));
+        emit_opcode(opcode::OP_GetNegByte, operand.substr(1));
     }
     else if (value > 0 && value < 65536)
     {
-        emit_opcode(opcode::OP_GetUnsignedShort, expr->value);
+        emit_opcode(opcode::OP_GetUnsignedShort, operand);
     }
     else if (value < 0 && value > -65536)
     {
-        emit_opcode(opcode::OP_GetNegUnsignedShort, expr->value.substr(1));
+        emit_opcode(opcode::OP_GetNegUnsignedShort, operand.substr(1));
     }
     else
     {
-        emit_opcode(opcode::OP_GetInteger, expr->value);
+        emit_opcode(opcode::OP_GetInteger, operand);
     }
 }
 
@@ -2375,7 +2382,7 @@ auto compiler::is_constant_condition(const ast::expr& expr) -> bool
             throw comp_error(expr.loc(), "condition can't be always false!");
         case ast::kind::expr_integer:
         {
-            auto num = std::stoi(expr.as_integer->value);
+            auto num = static_cast<int>(std::strtoll(expr.as_integer->value.data(), nullptr, 10));
             if (num != 0)
                 return true;
             else

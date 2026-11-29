@@ -3,7 +3,6 @@
 #include <stdint.h>
 
 // One authoritative config file: /data/DeadOps/deadops.ini.
-// Sections replace the old per-feature files. deadops.ini is the only source.
 namespace config
 {
     // Load the unified file, creating it on first boot. Safe to call more than once.
@@ -11,6 +10,10 @@ namespace config
 
     // Pick up edits made on the console without a plugin reload.
     void reloadIfChanged();
+
+    // True only for the first boot of an absent config; main uses it to
+    // write the full default file once runtime defaults are live.
+    bool firstBoot();
 
     // Increments whenever the config is loaded or re-read from disk. Consumers
     // use this to re-apply live settings (overlay layout, fonts, etc.).

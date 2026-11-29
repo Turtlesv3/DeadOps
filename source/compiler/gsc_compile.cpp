@@ -4,16 +4,18 @@
 #include "gsc_compile.hpp"
 
 #include <cstdlib>
+#include <new>
 #include <mutex>
 #include <cstring>
 
 namespace {
 std::mutex g_compileLock;
-std::unique_ptr<xsk::arc::t6::context> g_ctx;
 std::vector<std::uint8_t> g_out;
 // Error text is per-thread: a compile on another thread must never replace
 // the message this caller is about to read.
 thread_local std::string t_error;
+
+std::unique_ptr<xsk::arc::t6::context> g_ctx;
 
 auto ensure_context() -> xsk::arc::t6::context&
 {
@@ -47,19 +49,39 @@ extern "C" const void* GSC_CompileT6(const char* name, const void* src, size_t s
     // asset detour and the UI eager-validation path call this concurrently.
     std::lock_guard<std::mutex> guard(g_compileLock);
 
+    const char* stage = "setup";
     try
     {
+        // Each parse leaves AST nodes and assembly state in the shared context.
+        // Reset it periodically so a long validation pass cannot exhaust the
+        // game's heap. Eight is small enough to bound growth, large enough to
+        // avoid churning a context per file.
+        static int sinceReset = 0;
+        if (g_ctx && ++sinceReset >= 8)
+        {
+            g_ctx->cleanup();
+            g_ctx.reset();
+            g_out.clear();
+            g_out.shrink_to_fit();
+            sinceReset = 0;
+        }
+
         auto& ctx = ensure_context();
 
         auto const* bytes = static_cast<std::uint8_t const*>(src);
+        stage = "source copy";
         auto data = std::vector<std::uint8_t>{ bytes, bytes + srcLen };
 
         auto path = std::string{ name };
 
+        stage = "parse/AST";
         ctx.compiler().compile(path, data);
+        stage = "assembly output";
         auto assembly = ctx.compiler().output();
+        stage = "assemble";
         ctx.assembler().assemble(path, assembly);
 
+        stage = "script output";
         g_out = ctx.assembler().output();
 
         if (g_out.empty())
@@ -82,6 +104,10 @@ extern "C" const void* GSC_CompileT6(const char* name, const void* src, size_t s
             *outLen = g_out.size();
 
         return result;
+    }
+    catch (std::bad_alloc const&)
+    {
+        t_error = std::string("bad allocation during ") + stage;
     }
     catch (std::exception const& e)
     {
