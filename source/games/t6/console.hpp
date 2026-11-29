@@ -41,37 +41,6 @@ const char* featureName(int i);
 const char* featureSection(int i);
 bool runFeature(int i);
 
-// ---- Connected players (T6) -----------------------------------------------
-struct PlayerInfo {
-    char name[64];
-    int  index;   // client slot index (0-based)
-    bool active;
-};
-
-// Re-read the client array from game memory. Returns number of active players.
-// Safe to call every frame; returns 0 while not in a match.
-int refreshPlayers();
-int playerCount();
-const PlayerInfo* player(int i);
-// Snapshot under the console lock. Preferred for callers on other threads.
-bool playerCopy(int i, PlayerInfo& out);
-
-// Per-player actions (use the name from player(i)).
-bool playerGiveAllPerks(int i);
-bool playerKick(int i);
-// IW7 direct action (1=perks 2=kick 3=teleport 4=freeze 5=god 6=ammo 7=launch).
-bool playerAction(int i, int action);
-
-// Force the ZM lobby match to start regardless of readiness/party state.
-// Clears the engine party-state bit that guards xpartygo, fires the command,
-// then restores the original flags a moment later.
-bool forceStartZombies();
-// True while the force-start override (ready/countdown/party gate) is active.
-bool forceStartActive();
-
-// Called once per frame (pad hook) to maintain the force-start override.
-void tick();
-
 // Last executor status message.
 void lastMessage(char* out, int cap);
 

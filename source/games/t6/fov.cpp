@@ -11,7 +11,7 @@ static std::atomic<uint64_t> g_dvar{0};      // resolved address of the cg_fov d
 static std::atomic<bool> g_resolving{false};
 static std::atomic<bool> g_stop{false};
 static ScePthread g_resolveThread{};
-static bool g_resolveRunning = false;
+static std::atomic<bool> g_resolveRunning{false};
 static uint64_t g_base = 0;      // game base, stored for lazy retries
 static int g_attempts = 0;       // resolution attempts
 static std::atomic<bool> g_locked{false};    // enforce our FOV every frame
@@ -143,20 +143,27 @@ void retry() {
     if (g_dvar.load() || !g_base || g_resolving.load()) return;
     if (g_attempts > 60) return; // stop after ~1 minute of attempts
     ++g_attempts;
+    if (g_resolveRunning.load()) {
+        // Reap a finished worker before reusing the handle; never overwrite a
+        // thread that is still scanning.
+        if (g_resolving.load()) return;
+        scePthreadJoin(g_resolveThread, nullptr);
+        g_resolveRunning.store(false);
+    }
     if (g_resolving.exchange(true)) return;
     if (scePthreadCreate(&g_resolveThread, nullptr, resolveThread, nullptr,
                          "FOV Resolve") != 0) {
         g_resolving.store(false);
         return;
     }
-    g_resolveRunning = true;
+    g_resolveRunning.store(true);
 }
 
 void shutdown() {
     g_stop.store(true, std::memory_order_release);
-    if (g_resolveRunning) {
+    if (g_resolveRunning.load()) {
         scePthreadJoin(g_resolveThread, nullptr);
-        g_resolveRunning = false;
+        g_resolveRunning.store(false);
     }
 }
 

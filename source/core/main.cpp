@@ -12,12 +12,16 @@
 #include "goldhen.h"
 #include <liborbisrender.h> // pulls in liborbisutil (http, pad, resolve)
 #include "ini.h"
+#include "forcehost.hpp"
 #include "config.hpp"
+#include "offsets.hpp"
+#include "t5_checksum.hpp"
+#include "sprx_compat.hpp"
+#include "gsc_scan.hpp"
+#include "inject.hpp"
 #include <sys/dmem.h>
 
 #include <atomic>
-
-declareDetour(DB_FindXAssetHeader)
 
 // Shutdown coordination. g_inFlightHooks counts entries into the DB and pad
 // hooks so stop_thread can drain them before destroying mutexes/caches.
@@ -32,11 +36,6 @@ public:
     InFlightGuard(const InFlightGuard&) = delete;
     InFlightGuard& operator=(const InFlightGuard&) = delete;
 };
-
-// Full-memory GSC scanner: joinable, single-instance, cancellable.
-static ScePthread g_dumpThread{};
-static std::atomic<bool> g_dumpRunning{false};
-static std::atomic<bool> g_dumpCancel{false};
 
 #define MAX_SCRIPT_SIZE (16 * 1024 * 1024)
 
@@ -149,9 +148,12 @@ static bool loadInjectConf(const char* folder) {
             strncpy(currentTarget, value, sizeof(currentTarget) - 1);
             currentTarget[sizeof(currentTarget) - 1] = '\0';
         }
+        else if (!strcasecmp(key, "name") || !strcasecmp(key, "slot")) {
+            // Owned by the T7 menu parser; not a generic script mapping.
+        }
         else if (!strcasecmp(key, "file.data")) {
             if (!currentTarget[0]) {
-                dbgPrint("[config] file.data without target, skipping: %s", value);
+                // T7 consumes file.data itself; the generic loader just skips it.
             } else {
                 ScriptMapping* m = &g_mappings[g_mappingCount++];
                 strncpy(m->target, currentTarget, sizeof(m->target) - 1);
@@ -461,7 +463,7 @@ static scriptParseTree* t6LoadScript(const char* name, scriptParseTree* original
         dbgPrint("[T6] compiled %s from source (%zu bytes)", name, len);
     }
 
-    // the original checksum at buffer+0x08 before swapping a parse tree;
+    // Preserve the original checksum at buffer+0x08 before swapping a parse tree;
     // discarding it is the "magic passes, execution faults" failure mode.
     if (original && original->buffer && len >= 0x40) {
         uint32_t originalCrc = 0;
@@ -480,7 +482,7 @@ static scriptParseTree* t6LoadScript(const char* name, scriptParseTree* original
     char* nameCopy = (char*)(tree + 1);
     memcpy(nameCopy, name, nameLen + 1);
 
-    tree->name = (original && original->name) ? original->name : nameCopy;
+    tree->name = nameCopy; // owned copy; game may recycle the original
     tree->len = (int32_t)len;
     tree->buffer = buffer;
 
@@ -489,132 +491,6 @@ static scriptParseTree* t6LoadScript(const char* name, scriptParseTree* original
     dbgPrint("[T6] loaded %s from %s (%zu bytes)", name, path, len);
     return tree;
 }
-
-// Dump a game-loaded scriptparsetree to disk. The buffer is the compiled GSC
-// blob (starts with the 0x06000A0D43534780 magic on T6).
-static void dumpGscAsset(const char* name, scriptParseTree* tree) {
-    if (!name || !tree || !tree->buffer || tree->len <= 0) return;
-    char safe[200];
-    size_t j = 0;
-    for (const char* p = name; *p && j + 1 < sizeof(safe); ++p) {
-        char c = *p;
-        if (c == '/' || c == '\\' || c == ':' || c == ' ' || c < 32) c = '_';
-        safe[j++] = c;
-    }
-    safe[j] = '\0';
-    sceKernelMkdir("/data/DeadOps/dump", 0777);
-    char path[256];
-    snprintf(path, sizeof(path), "/data/DeadOps/dump/%s.gscc", safe);
-    int fd = sceKernelOpen(path, SCE_KERNEL_O_WRONLY | SCE_KERNEL_O_CREAT | SCE_KERNEL_O_TRUNC, 0777);
-    if (fd < 0) { DO_ERR("dump", "open failed: %s", path); return; }
-    int written = 0;
-    while (written < tree->len) {
-        int r = sceKernelWrite(fd, tree->buffer + written, tree->len - written);
-        if (r <= 0) break;
-        written += r;
-    }
-    sceKernelClose(fd);
-    dbgPrint("[dump] %s (%d bytes%s)", path, tree->len,
-             written == tree->len ? "" : " PARTIAL");
-}
-
-// Scan every readable map for compiled GSC blobs. This finds scripts loaded
-// before our hook and ones never requested through DB_FindXAssetHeader.
-static const uint8_t kGscMagic[8] = {0x80,0x47,0x53,0x43,0x0D,0x0A,0x00,0x06};
-
-static void* dumpAllGscThread(void*) {
-    sceKernelMkdir("/data/DeadOps/dump", 0777);
-    SceKernelVirtualQueryInfo info;
-    void* addr = nullptr;
-    int found = 0, dumped = 0;
-    uint64_t seen[4096];
-    int seenN = 0;
-    uint8_t* buf = (uint8_t*)malloc(0x100000);
-    if (!buf) return nullptr;
-
-    while (!g_dumpCancel.load(std::memory_order_acquire) &&
-           sceKernelVirtualQuery(addr, SCE_KERNEL_VQ_FIND_NEXT, &info, sizeof(info)) >= 0) {
-        addr = (void*)((uint64_t)info.end + 1);
-        uint64_t s = (uint64_t)info.start, e = (uint64_t)info.end;
-        if (e <= s || !(info.protection & 1)) continue;
-        if (e - s > 0x40000000ULL) e = s + 0x40000000ULL; // cap 1 GB per map
-
-        for (uint64_t a = s; a + 8 <= e && !g_dumpCancel.load(std::memory_order_acquire);) {
-            uint32_t chunk = (uint32_t)(((e - a) < 0x100000ULL) ? (e - a) : 0x100000ULL);
-            if (gh_read(buf, a, chunk) != 0) { a += chunk; continue; }
-            for (uint32_t i = 0; i + 8 <= chunk && !g_dumpCancel.load(std::memory_order_acquire); ++i) {
-                if (memcmp(buf + i, kGscMagic, 8)) continue;
-                uint64_t hit = a + i;
-                bool dup = false;
-                for (int k = 0; k < seenN; ++k) if (seen[k] == hit) { dup = true; break; }
-                if (dup) continue;
-                if (seenN < 4096) seen[seenN++] = hit;
-                ++found;
-
-                uint8_t hdr[160];
-                if (gh_read(hdr, hit, sizeof(hdr)) != 0) continue;
-                uint32_t size = 0;
-                for (int k = 0; k < 8; ++k) {
-                    uint32_t v = *(uint32_t*)(hdr + 12 + k * 4);
-                    if (v > size) size = v;
-                }
-                if (size < 64 || size > 2u * 1024u * 1024u) continue;
-
-                char name[81];
-                memcpy(name, hdr + 64, 80);
-                name[80] = '\0';
-                bool printable = name[0] != 0;
-                for (int k = 0; name[k]; ++k)
-                    if (name[k] < 32 || name[k] > 126) { printable = false; break; }
-                if (!printable) snprintf(name, sizeof(name), "gsc_%llX", (unsigned long long)hit);
-                for (int k = 0; name[k]; ++k)
-                    if (name[k] == '/' || name[k] == '\\' || name[k] == ':') name[k] = '_';
-
-                char path[256];
-                snprintf(path, sizeof(path), "/data/DeadOps/dump/%s.gscc", name);
-                int fd = sceKernelOpen(path, SCE_KERNEL_O_WRONLY | SCE_KERNEL_O_CREAT | SCE_KERNEL_O_TRUNC, 0777);
-                if (fd < 0) continue;
-                uint32_t off = 0;
-                while (off < size) {
-                    uint32_t n = (size - off) < 0x100000 ? (size - off) : 0x100000;
-                    if (gh_read(buf, hit + off, n) != 0) break;
-                    int w = sceKernelWrite(fd, buf, n);
-                    if (w <= 0) break;
-                    off += (uint32_t)w;
-                }
-                sceKernelClose(fd);
-                ++dumped;
-                dbgPrint("[dump] %s (%u bytes)", path, size);
-            }
-            a += chunk;
-        }
-    }
-    free(buf);
-    // g_dumpRunning stays true until stop_thread joins this thread.
-    dbgPrint("[dump] memory scan %s: found=%d dumped=%d",
-             g_dumpCancel.load(std::memory_order_acquire) ? "cancelled" : "complete",
-             found, dumped);
-    return nullptr;
-}
-
-void dumpAllGscMemory() {
-    // Single instance only: a second call while a scan is live is ignored
-    // instead of spawning a concurrent full-memory scan.
-    bool expected = false;
-    if (!g_dumpRunning.compare_exchange_strong(expected, true)) {
-        dbgPrint("[dump] scan already running, ignoring request");
-        return;
-    }
-
-    g_dumpCancel.store(false, std::memory_order_release);
-    if (scePthreadCreate(&g_dumpThread, nullptr, dumpAllGscThread, nullptr, "GSC Dump") < 0) {
-        DO_ERR("dump", "thread create FAILED");
-        g_dumpRunning.store(false, std::memory_order_release);
-        return;
-    }
-    // Joinable on purpose — stop_thread cancels and joins before teardown.
-}
-
 // Generic legacy ScriptFile injector (IW6/S1/H1/H2). The staged file is the
 // serialized blob emitted by the PC tool: [int size][name NUL][clen][ulen][blen]
 // [buffer bytes][bytecode bytes]. The game's own PMem allocator is used because
@@ -644,12 +520,13 @@ static void* genericLoadScript(const gameInfo* game, const char* name,
 
     int declared = 0;
     memcpy(&declared, blob, sizeof(declared));
-    if (declared <= 0 || (size_t)declared > fileSize) { free(blob); return original; }
+    if (declared <= (int)sizeof(declared) || (size_t)declared > fileSize) { free(blob); return original; }
 
     const char* src = blob + sizeof(declared);
+    const size_t avail = (size_t)declared - sizeof(declared);
     size_t scan = 0;
-    while (scan + 1 < (size_t)declared && src[scan] != '\0') ++scan;
-    if (scan + 1 + 12 > (size_t)declared) { free(blob); return original; }
+    while (scan + 1 < avail && src[scan] != '\0') ++scan;
+    if (scan + 1 + 12 > avail) { free(blob); return original; }
     ++scan; // consume NUL
 
     int32_t vars[3] = {0};
@@ -661,7 +538,7 @@ static void* genericLoadScript(const gameInfo* game, const char* name,
     const int32_t blen = vars[2];
     if (clen < 0 || ulen < 0 || blen <= 0) { free(blob); return original; }
     const size_t bufBytes = clen ? (size_t)clen : (size_t)ulen;
-    if (scan + bufBytes + (size_t)blen > (size_t)declared) { free(blob); return original; }
+    if (scan + bufBytes + (size_t)blen > avail) { free(blob); return original; }
 
     const size_t dataBytes = bufBytes + (size_t)blen + 1;
     uintptr_t allocAddr = game->pmemAlloc ? rebaseAddress(game->pmemAlloc) : 0;
@@ -723,12 +600,13 @@ static void* loadHashedScript(const gameInfo* game, const char* path,
 
     int declared = 0;
     memcpy(&declared, blob, sizeof(declared));
-    if (declared <= 0 || (size_t)declared > fileSize) { free(blob); return original; }
+    if (declared <= (int)sizeof(declared) || (size_t)declared > fileSize) { free(blob); return original; }
 
     const char* src = blob + sizeof(declared);
+    const size_t avail = (size_t)declared - sizeof(declared);
     size_t scan = 0;
-    while (scan + 1 < (size_t)declared && src[scan] != '\0') ++scan;
-    if (scan + 1 + 12 > (size_t)declared) { free(blob); return original; }
+    while (scan + 1 < avail && src[scan] != '\0') ++scan;
+    if (scan + 1 + 12 > avail) { free(blob); return original; }
     ++scan;
     int32_t vars[3] = {0};
     memcpy(vars, src + scan, sizeof(vars));
@@ -737,7 +615,7 @@ static void* loadHashedScript(const gameInfo* game, const char* path,
     const int32_t clen = vars[0], ulen = vars[1], blen = vars[2];
     if (clen < 0 || ulen < 0 || blen <= 0) { free(blob); return original; }
     const size_t bufBytes = clen ? (size_t)clen : (size_t)ulen;
-    if (scan + bufBytes + (size_t)blen > (size_t)declared) { free(blob); return original; }
+    if (scan + bufBytes + (size_t)blen > avail) { free(blob); return original; }
 
     const size_t dataBytes = bufBytes + (size_t)blen + 1;
     char* dataBuf = (char*)malloc(dataBytes);
@@ -778,8 +656,19 @@ void* DB_FindXAssetHeader_h(int type, const char* asset, bool errorIfMissing, in
 
     if (isT5())
     {
-        if (type != ASSET_RAWFILE_T5 || !isScriptName(asset))
+        if (type != ASSET_RAWFILE_T5)
             return original;
+
+        // T5 asks for scripts by stem ("maps/mod_cabcon/_load_utilies") with
+        // no extension. isScriptName() only accepts names ending in .gsc,
+        // which rejected every such request before an override could be
+        // tried. Admit a stem only when we actually hold a matching override.
+        if (!isScriptName(asset))
+        {
+            char probe[512];
+            if (!menu::getGroupOverride(asset, probe, sizeof(probe)))
+                return original;
+        }
 
         scePthreadMutexLock(&g_scriptLock);
 
@@ -812,10 +701,11 @@ void* DB_FindXAssetHeader_h(int type, const char* asset, bool errorIfMissing, in
 
         SceKernelStat st;
         char path[512];
-        if (!findScriptOverride(g_game, g_game->script, path, sizeof(path), &st))
-            return original;
-
         scePthreadMutexLock(&g_scriptLock);
+        if (!findScriptOverride(g_game, g_game->script, path, sizeof(path), &st)) {
+            scePthreadMutexUnlock(&g_scriptLock);
+            return original;
+        }
         void* custom = loadHashedScript(g_game, path, st, original);
         scePthreadMutexUnlock(&g_scriptLock);
         return custom ? custom : original;
@@ -829,10 +719,11 @@ void* DB_FindXAssetHeader_h(int type, const char* asset, bool errorIfMissing, in
 
         SceKernelStat st;
         char path[512];
-        if (!findScriptOverride(g_game, asset, path, sizeof(path), &st))
-            return original;
-
         scePthreadMutexLock(&g_scriptLock);
+        if (!findScriptOverride(g_game, asset, path, sizeof(path), &st)) {
+            scePthreadMutexUnlock(&g_scriptLock);
+            return original;
+        }
         void* custom = genericLoadScript(g_game, asset, path, st, original);
         scePthreadMutexUnlock(&g_scriptLock);
         return custom ? custom : original;
@@ -904,70 +795,18 @@ void* start_thread(void*) {
     // game has requested its scripts.
     g_dumpGsc = config::boolean("general", "dump_gsc", false);
 
-    // Install DLC entitlement hooks so the game sees the Season Pass as owned.
-    // AppContent functions are hooked by direct symbol address; weak stubs
-    // resolve to the game's loaded libSceAppContent.
-    if (isT6()) {
-        dlcunlock::init();
-    }
-
-    // Each game has its OWN injection method — never mix them. Dispatch strictly
-    // by the detected game id; an unknown game gets no injector at all.
-    if (isT7()) {
-        // T7 / BO3: direct ScriptParseTree slot swap (no detour).
-        if (getBaseAddress() && getModuleSize()) {
-            if (!t7_spt::init(getBaseAddress(), (size_t)getModuleSize()))
-                DO_ERR("inject", "T7 SPT init failed");
-        } else DO_ERR("inject", "T7 init skipped - no executable region");
-    } else if (isT8()) {
-        // T8 / BO4: ScriptParseTree XAsset pool via GoldHEN proc_rw.
-        if (getBaseAddress()) {
-            if (!t8::init(getBaseAddress()))
-                DO_ERR("inject", "T8 XAsset pool init failed");
-        } else DO_ERR("inject", "T8 init skipped - no executable region");
-    } else if (isT9()) {
-        // T9 / Cold War: ScriptParseTree XAsset pool (config offset or sigscan).
-        if (getBaseAddress()) {
-            if (!t9::init(getBaseAddress()))
-                DO_ERR("inject", "T9 XAsset pool init failed");
-            t9_statprobe::init(getBaseAddress());
-        } else DO_ERR("inject", "T9 init skipped - no executable region");
-    } else if (isIw7()) {
-        // IW7: research scaffold - config-driven buffer swap. See
-        // docs/IW7_INJECTION_RESEARCH.md. Run iw7::discover() once to
-        // recover the per-map name hashes before injection can work.
-        if (getBaseAddress()) {
-            if (!iw7::init(getBaseAddress(), (size_t)getModuleSize()))
-                DO_ERR("inject", "IW7 init failed");
-        } else DO_ERR("inject", "IW7 init skipped - no executable region");
-    } else if (isT5() || isT6() || isGenericLegacy() || isHashedLegacy()) {
-        // DB_FindXAssetHeader detour. T5 uses rawfiles, T6 uses parse trees,
-        // generic legacy games use the serialized ScriptFile loader.
-        uintptr_t dbTarget = g_scannedDbAddr ? g_scannedDbAddr : rebaseAddress(g_game->DB_FindXAssetHeader);
-        if (hasValidOffset(dbTarget)) createDetour(DB_FindXAssetHeader, dbTarget);
-    }
-    // Unknown/unsupported game: no injector installed.
-
-    // Resolve the cg_fov dvar for the on-screen FOV slider (T6 only).
-    if (isT6() && getBaseAddress()) {
-        bool fovOk = fov::init(getBaseAddress());
-        if (fovOk) DO_DBG("fov", "cg_fov dvar located");
-        else DO_WARN("fov", "cg_fov dvar pending (retries at runtime)");
-
-    }
+    deadops_inject::init();
+    forcehost::init();
 
     // Load overlay config once (used by overlay + T6-only console).
     overlay::OverlayConfig ovlCfg = overlay::overlayLoadConfig();
-    // Console/Cbuf is T6-ONLY: the RVA (default 0x368880) is a T6 ZM offset and
-    // must never be applied to T5/T7/T8 or it resolves a bogus address.
-    if (isT6() && getBaseAddress()) {
-        if (!console::init(getBaseAddress(), ovlCfg.cbufRva))
-            DO_WARN("console", "command executor init failed");
-    }
-
     menu::init(); // init() already calls refresh()
 
     overlay::init(ovlCfg);
+
+    // First boot creates an empty file (no entries exist yet at config::init());
+    // write the full default config once the runtime defaults are live.
+    if (config::firstBoot()) overlay::saveConfig();
 
     // IW7: store the saved FOV; the injection detour applies it once at map load.
     if (isIw7()) iw7::setDesiredFov(ovlCfg.fov);
@@ -1022,7 +861,8 @@ static void freeScriptOverrides() {
 void* stop_thread(void*) {
     // 1. Signal teardown and remove hooks so no NEW hook entries start.
     g_shuttingDown.store(true, std::memory_order_release);
-    removeDetour(DB_FindXAssetHeader);
+    forcehost::shutdown();
+    deadops_inject::detachEarly();
     menu::beginShutdown(); // clears g_initialized and removes the pad detour
 
     // 2. Drain hooks already in flight (bounded ~2 s so unload cannot hang).
@@ -1033,16 +873,11 @@ void* stop_thread(void*) {
                  g_inFlightHooks.load(std::memory_order_acquire));
 
     // 3. Cancel and join the full-memory GSC scanner before freeing anything.
-    g_dumpCancel.store(true, std::memory_order_release);
-    if (g_dumpRunning.load(std::memory_order_acquire)) {
-        scePthreadJoin(g_dumpThread, nullptr);
-        g_dumpRunning.store(false, std::memory_order_release);
-    }
+    stopDumpThread();
 
     // 4. Hooks are drained: safe to tear down dependent subsystems.
-    // console owns hooks created through MinHook, so it must shut down BEFORE
-    // overlay::shutdown() calls MH_Uninitialize(). Otherwise its MH_RemoveHook
-    // calls run against an uninitialized MinHook.
+    // console::shutdown() runs before overlay::shutdown() tears down the
+    // hooking backend its callbacks use.
     console::shutdown();
     fov::shutdown();
     overlay::shutdown();
