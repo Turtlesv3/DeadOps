@@ -68,3 +68,6 @@ Thumbs.db
 # Generated headers (prebuild only)
 source/core/embedded_assets.hpp
 source/core/build_info.hpp
+
+# Local RE helper (not part of the build)
+source/tools/rea_prep.py
