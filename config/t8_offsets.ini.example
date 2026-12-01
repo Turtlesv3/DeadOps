@@ -1,0 +1,24 @@
+# DeadOps T8 / Black Ops 4 config
+# Copy to /data/DeadOps/t8/t8_offsets.ini
+#
+# BO4 ScriptParseTree entries live in an XAsset pool and are identified by a
+# 64-bit name hash (not a string). Offsets are version-specific, so set
+# pool_offset for YOUR BO4 build, then list the scripts to inject.
+#
+# pool_offset = offset from game base to the ScriptParseTree XAssetPool struct.
+#   Reference BO4 value: 0x4A501C0  (verify for your version!)
+pool_offset=0x4A501C0
+
+# Each script block:
+#   name      = display name
+#   hash      = the target asset's 64-bit name hash (hex) to replace
+#   index     = OR use pool index instead of hash (-1 = use hash)
+#   file.data = compiled .gscc file path
+#
+# You need the correct name hash for the script you want to replace. Tools like
+# XAsset/opcode dump tools can list (hash -> name) pairs.
+
+name=Main Menu
+hash=0
+index=0
+file.data=/data/DeadOps/t8/menu_main.gscc

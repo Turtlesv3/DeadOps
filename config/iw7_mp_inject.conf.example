@@ -1,0 +1,7 @@
+# Multiplayer scripts. Copy to /data/DeadOps/iw7/mp/inject.conf
+# Menus in this folder are detected automatically without an inject.conf;
+# this file is only needed to override the target or hash of a menu.
+name=Multiplayer Menu
+target=scripts/mp/art
+file.data=/data/DeadOps/iw7/mp/mag_menu.gscbin
+enabled=1

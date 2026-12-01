@@ -1,0 +1,354 @@
+#include "console.hpp"
+#include "../../core/app/offsets.hpp"
+#include "headers.hpp"
+#include "minhook.h"
+#include <kernel.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <mutex>
+#include "goldhen.h"
+#include "iw7_spt.h"
+#include "../../core/session/session_info.hpp"
+#include "../../core/re/gsc_scan.hpp"
+#include "../../core/session/t6_start.hpp"
+
+// Game-pointer reads go through one guarded helper. A stale RVA or a pointer
+// near a page boundary must be rejected, not fault the calling hook.
+
+// Cbuf_AddText signature (Treyarch): void Cbuf_AddText(int localClientNum, const char* text)
+typedef void (*CbufAddText_t)(int, const char*);
+static CbufAddText_t g_Cbuf = nullptr;
+static uint64_t g_gameBase = 0;
+static char g_msg[128] = "Cbuf not available";
+
+// Guards g_msg and the executor state.
+// The pad thread writes these, the render thread reads them.
+static std::recursive_mutex g_consoleMutex;
+
+// Caller must already hold g_consoleMutex.
+static void setMessageUnlocked(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(g_msg, sizeof(g_msg), fmt, args);
+    va_end(args);
+}
+
+static void setMessage(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
+        vsnprintf(g_msg, sizeof(g_msg), fmt, args);
+    }
+    va_end(args);
+}
+
+bool console::init(uint64_t base, uint64_t rva) {
+    g_Cbuf = nullptr;
+    g_gameBase = base;
+    setMessage("Cbuf not available");
+    if (!base || !rva) return false;
+    uint64_t addr = base + rva;
+    if (!hasValidOffset(addr)) return false;
+    g_Cbuf = (CbufAddText_t)(uintptr_t)addr;
+    setMessage("Cbuf @ 0x%llX", (unsigned long long)addr);
+    dbgPrint("[cbuf] Cbuf_AddText resolved @ 0x%llX", (unsigned long long)addr);
+    return true;
+}
+
+void console::shutdown() {
+    g_Cbuf = nullptr;
+}
+bool console::available() { return g_Cbuf != nullptr || isIw7(); }
+
+// ---- IW7 (CUSA04762 / 1.25, IDB base 0x400000) ----------------------------
+// Verified against default.elf.c (Hex-Rays IDB):
+//   sub_1107B80(int client, const char* cmd) is the Cbuf_AddText equivalent;
+//   the game itself calls sub_1107B80(0, "disconnect") on match end.
+//   qword_1FD3FD8 holds a pointer to the cg_fov dvar; its float value is read
+//   with `vmovss xmm0, [rax+30h]` in the scoreboard/overlay code.
+static constexpr uint64_t IW7_CBUF_ADDR   = offsets::IW7_CBUF_ADDR;
+static constexpr uint64_t IW7_CGFOV_SLOT  = offsets::IW7_CGFOV_SLOT;
+static constexpr uint32_t IW7_DVAR_VAL_OFF = 0x30;
+
+static uint64_t iw7Addr(uint64_t a) {
+    uint64_t base = getBaseAddress();
+    return a + (base >= 0x400000ULL ? base - 0x400000ULL : 0);
+}
+
+// Caller must hold g_consoleMutex.
+static bool iw7ExecUnlocked(const char* cmd) {
+    if (!isIw7() || !cmd || !cmd[0]) return false;
+    uint64_t addr = iw7Addr(IW7_CBUF_ADDR);
+    if (!hasValidOffset(addr)) {
+        setMessageUnlocked("IW7 Cbuf not available");
+        return false;
+    }
+    typedef int64_t (*CbufFn)(int, const char*);
+    ((CbufFn)(uintptr_t)addr)(0, cmd);
+    setMessageUnlocked("Executed: %.40s", cmd);
+    return true;
+}
+
+bool console::iw7Exec(const char* cmd) {
+    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
+    return iw7ExecUnlocked(cmd);
+}
+
+bool console::iw7UnlockLoot() {
+    // The ZM weapon-select LUA gates loot ownership on a dvar. Two names are
+    // used across builds/mods; set both (harmless if one doesn't exist):
+    //   ui_unlock_loot  — game's own playtest switch (weaponutils.lua)
+    //   cg_unlockall_loot — mod patch wrapper (Loot.IsOwned in Patches lua)
+    bool a = console::iw7Exec("set ui_unlock_loot 1\n");
+    bool b = console::iw7Exec("set cg_unlockall_loot 1\n");
+    return a && b;
+}
+
+static bool iw7FovPtr(uint64_t* out) {
+    uint64_t dvar = 0;
+    if (gh_read(&dvar, iw7Addr(IW7_CGFOV_SLOT), 8) != 0) return false;
+    if (!hasValidOffset(dvar)) return false;
+    *out = dvar;
+    return true;
+}
+
+bool console::iw7GetFov(float* out) {
+    if (!isIw7() || !out) return false;
+    uint64_t dvar = 0;
+    if (!iw7FovPtr(&dvar)) return false;
+    float v = 0.0f;
+    if (gh_read(&v, dvar + IW7_DVAR_VAL_OFF, 4) != 0) return false;
+    *out = v;
+    return true;
+}
+
+bool console::iw7SetFov(float v) {
+    if (!isIw7()) return false;
+    if (v < 40.0f) v = 40.0f;
+    if (v > 130.0f) v = 130.0f;
+
+    iw7::setDesiredFov((int)v); // persist to next map load
+
+    // The working method: write the dvar's value word, then issue `set`.
+    // Callers gate this to in-game only (iw7::isMapLoaded()).
+    uint64_t dvar = 0;
+    bool wrote = iw7FovPtr(&dvar);
+    if (wrote)
+        gh_write(&v, dvar + IW7_DVAR_VAL_OFF, 4);
+
+    char cmd[48];
+    snprintf(cmd, sizeof(cmd), "set cg_fov %d\n", (int)v);
+    bool ok = console::iw7Exec(cmd);
+
+    setMessage("FOV %s: %.0f", (wrote || ok) ? "set" : "failed", v);
+    return wrote || ok;
+}
+
+// In-game detection via the mapname dvar, using the SAME proven address
+// resolution as the FOV slider (iw7Addr -> getBaseAddress()-0x400000).
+
+// FOV lock tick. We don't trust a value comparison here: the dvar's stored
+// float can read as our target while the renderer still shows the game's 65.
+// So once cg_fov actually exists, always re-issue the proven setter — a
+// redundant `set cg_fov 110` is a harmless no-op, but it guarantees the view
+// gets snapped back no matter what changed it. The read gates against issuing
+// the command before the dvar is registered (which caused a register error).
+bool console::iw7EnforceFov(float target) {
+    if (!isIw7()) return false;
+    if (target < 40.0f) target = 40.0f;
+    if (target > 130.0f) target = 130.0f;
+
+    float cur = 0.0f;
+    if (!iw7GetFov(&cur))
+        return false; // dvar not registered yet — do nothing
+
+    return iw7SetFov(target);
+}
+
+bool console::exec(const char* cmd) {
+    if (!g_Cbuf || !cmd || !cmd[0]) return false;
+    g_Cbuf(0, cmd);
+    setMessage("Executed: %.40s", cmd);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Game-specific feature sets. The Tools tab auto-switches by detected game.
+// Commands are the in-game console names exposed by each title.
+// ---------------------------------------------------------------------------
+struct Feature { const char* name; const char* cmds; };
+
+// T6 / Black Ops II. Grouped into contiguous sections so the overlay can
+// NOTE: the cheat-flagged dvars (cg_thirdPerson, r_fullbright,
+// player_sustainAmmo, timescale, jump_height, cg_drawFPS) crash this build
+// when changed through `set`, so they are deliberately not listed.
+static const Feature g_featT6[] = {
+    // ---- SESSION -----------------------------------------------------------
+    { "EXIT: disconnect",     "disconnect" },
+    { "Restart round (fast)", "fast_restart" },
+    { "Restart map",          "map_restart" },
+    { "Force start",          NULL },
+    { "Load multiplayer",     "startMultiplayer\n" },
+    { "Load zombies",         "startZombies\n" },
+
+    // ---- STATS -------------------------------------------------------------
+    { "Level 55 (rank)",
+      "statWriteDDL PlayerStatsList RANK StatValue 54\n"
+      "statWriteDDL PlayerStatsList RANKXP StatValue 1249100\n"
+      "updategamerprofile\nuploadstats" },
+    { "Prestige 10",
+      "statWriteDDL PlayerStatsList PLEVEL StatValue 10\n"
+      "statWriteDDL PlayerStatsList RANK StatValue 54\n"
+      "updategamerprofile\nuploadstats" },
+    { "Master prestige (11)",
+      "statWriteDDL PlayerStatsList PLEVEL StatValue 11\n"
+      "statWriteDDL PlayerStatsList RANK StatValue 54\n"
+      "updategamerprofile\nuploadstats" },
+    { "Unlock ranked play",
+      "set systemlink 0\nset onlinegame 1\nset xblive_privatematch 0\n"
+      "set xblive_rankedmatch 1\nset sv_forceunranked 0" },
+    { "Reset all stats",      "resetStats" },
+    { "Prestige respec",      "PrestigeRespec" },
+    { "Prestige stats reset", "PrestigeStatsResetAll" },
+    { "Save + upload stats",
+      "updategamerprofile\nuploadstats" },
+
+    // ---- UTILITIES ---------------------------------------------------------
+    { "Restore dvars",              "restoreDvars" },
+    { "Save config",                "writeconfig" },
+    { "Take screenshot",            "demo_screenshot" },
+    { "Memory cleanup",             "luiCollectGarbage" },
+    { "Dump all GSC (memory scan)", NULL },
+    { "Follow next",                "follownext" },
+    { "Follow previous",            "followprev" },
+};
+
+// Universal entries available on any game with a Cbuf RVA configured.
+static const Feature g_featUniversal[] = {
+    { "Run custom cmd.txt", NULL }, // special-cased in runFeature
+};
+
+// IW7 session commands — all confirmed as strings the game itself passes to
+// sub_1107B80 in default.elf.c (reconnect/map_restart are not used by IW7).
+static const Feature g_featIW7[] = {
+    { "UNLOCK ALL LOOT (variants/camos)", NULL },
+    { "UNLOCK ALL ITEMS (weapons/variants)", NULL },
+    { "DISCONNECT (leave game)", "disconnect" },
+    { "Fast restart round",      "fast_restart\n" },
+    { "Save stats (profile)",    "updategamerprofile\n" },
+    { "Force start match",       "xstartprivateparty\n" },
+};
+
+static const Feature* currentSet(int* count) {
+    if (isT6()) { *count = (int)(sizeof(g_featT6) / sizeof(g_featT6[0])); return g_featT6; }
+    if (isIw7()) { *count = (int)(sizeof(g_featIW7) / sizeof(g_featIW7[0])); return g_featIW7; }
+    *count = (int)(sizeof(g_featUniversal) / sizeof(g_featUniversal[0])); return g_featUniversal;
+}
+
+int console::featureCount() {
+    int c = 0; currentSet(&c);
+    // Append the universal custom-command entry for T6 as well.
+    if (isT6() || isIw7()) c += (int)(sizeof(g_featUniversal) / sizeof(g_featUniversal[0]));
+    return c;
+}
+
+const char* console::featureName(int i) {
+    int c = 0;
+    const Feature* set = currentSet(&c);
+    if (i >= 0 && i < c) return set[i].name;
+    // trailing universal entry
+    int u = i - c;
+    if (u >= 0 && u < (int)(sizeof(g_featUniversal) / sizeof(g_featUniversal[0])))
+        return g_featUniversal[u].name;
+    return "?";
+}
+
+// Returns a section label when i is the first entry of a Tools section.
+// Matched by name so reordering entries can't desync the header.
+
+static bool execLine(const char* line) {
+    if (isIw7()) return console::iw7Exec(line);
+    if (!g_Cbuf || !line || !line[0]) return false;
+    g_Cbuf(0, line);
+    return true;
+}
+
+static bool runCmds(const char* p) {
+    int count = 0;
+    while (*p) {
+        const char* nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        if (len) {
+            char line[256];
+            size_t n = len < sizeof(line) - 1 ? len : sizeof(line) - 1;
+            memcpy(line, p, n); line[n] = '\0';
+            if (execLine(line)) ++count;
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+    return count > 0;
+}
+
+bool console::runFeature(int i) {
+    if (!console::available()) return false;
+    int c = 0;
+    const Feature* set = currentSet(&c);
+    if (i >= 0 && i < c && isIw7() && !strcmp(set[i].name, "UNLOCK ALL LOOT (variants/camos)")) {
+        bool sent = console::iw7UnlockLoot();
+        setMessage("ui_unlock_loot: %s", sent ? "set (restart LUI/match)" : "FAILED");
+        return sent;
+    }
+    if (i >= 0 && i < c && isIw7() && !strcmp(set[i].name, "UNLOCK ALL ITEMS (weapons/variants)")) {
+        bool on = !iw7::unlockAllItemsActive();
+        iw7::applyUnlockAllItems(on);
+        setMessage("Item unlock hook: %s", on ? "ON" : "OFF");
+        return true;
+    }
+    if (i >= 0 && i < c) {
+        // Direct party-state bypass.
+        if (!strcmp(set[i].name, "Dump all GSC (memory scan)")) {
+            dumpAllGscMemory();
+            setMessage("GSC memory scan started");
+            return true;
+        }
+        if (!strcmp(set[i].name, "Force start")) {
+            const bool ok = t6_start::arm();
+            setMessage("Force start: %s (current lobby)", ok ? "OK" : "FAILED");
+            return ok;
+        }
+        bool ok = runCmds(set[i].cmds);
+        setMessage("%s: %s", set[i].name, ok ? "OK" : "FAILED");
+        return ok;
+    }
+    // trailing universal entry -> run custom cmd.txt
+    int u = i - c;
+    if (u == 0) {
+        int n = runFile();
+        return n >= 0;
+    }
+    return false;
+}
+
+int console::runFile() {
+    if (!console::available()) return -1;
+    char* data = readWholeFile("/data/DeadOps/cmd.txt", nullptr, 64 * 1024);
+    if (!data) { setMessage("cmd.txt not found"); return -1; }
+    int count = 0;
+    char* p = data;
+    while (*p) {
+        char* nl = strchr(p, '\n');
+        if (nl) *nl = '\0';
+        size_t len = strlen(p);
+        while (len && (p[len-1] == '\r' || p[len-1] == ' ')) p[--len] = '\0';
+        if (len && p[0] != '#' && execLine(p)) ++count;
+        if (!nl) break;
+        p = nl + 1;
+    }
+    free(data);
+    setMessage("cmd.txt: %d cmd", count);
+    return count;
+}
+

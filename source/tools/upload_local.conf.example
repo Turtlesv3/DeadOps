@@ -1,0 +1,8 @@
+# Copy this file to upload_local.conf in the same folder.
+# upload_local.conf is gitignored - your console details never enter the repo.
+# Environment variables DEADOPS_PS4_HOST, DEADOPS_PS4_HOST2 and
+# DEADOPS_PS4_FTP_PORT take priority over the values here.
+
+HOST=YOUR_CONSOLE_IP
+#HOST2=SECOND_CONSOLE_IP
+PORT=2121

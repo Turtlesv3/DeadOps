@@ -1,0 +1,80 @@
+[overlay]
+enabled=1
+open_bind=L1+TRIANGLE
+pos_x=20
+pos_y=140
+width=710
+height=580
+font_size=20
+opacity=0.96
+repeat_delay_ms=250
+repeat_rate_ms=50
+fov=110
+fov_lock=1
+allow_analog=1
+t7_delay_ms=8000
+t9_delay_ms=10000
+# Cold War renderer is enabled by default; the delay floor is 10 s.
+# Persistent lobby info panel.
+info_overlay=0
+# BO3 online options (both default off).
+# Boot mode: 0 = SP menu, 1 = Zombies, 2 = Multiplayer.
+default_mode=0
+# Keep zclassic above four players instead of switching to zgrief.
+# Leave cbuf_rva unset for per-title auto-detection. Set only to override.
+# cbuf_rva=0x0
+
+[gui]
+pos_x=0.140
+pos_y=0.020
+width=0.240
+header_size=0.100
+subtitle_size=0.060
+option_size=0.050
+footer_size=0.050
+description_size=0.035
+description_height=0.015
+padding=2.10
+corner_radius=6.0
+scroll_speed=12.0
+font_body=0.34
+font_title=0.68
+font_break=0.35
+font_description=0.30
+arrow=arrow
+toggle=toggle
+updown=updown
+color_header=0xFF0000A0
+color_header_text=0xFFFFFFFF
+color_subtitle=0xFF000000
+color_subtitle_text=0xFFFFFFFF
+color_counter=0xFFFFFFFF
+color_row=0xB4000000
+color_row_text=0xFFFFFFFF
+color_row_text_selected=0xFF0A0A0A
+color_break_text=0xFFFFFFFF
+color_footer=0xDC000000
+color_footer_text=0xFFFFFFFF
+color_description=0xDC000000
+color_description_text=0xFFFFFFFF
+color_slider_track=0xFF00008C
+color_slider_fill=0xFF00008C
+color_toggle_on=0xFFFFFFFF
+color_toggle_off=0xFFFFFFFF
+color_toast=0xFF120D0A
+color_toast_text=0xFFF8F0EC
+color_scroller=0xB40000A0
+color_chevron=0xFF0000A0
+color_tooltip=0xFFF8F0EC
+color_edited=0x00084003
+color_schema=2
+
+[general]
+# Init-only: toggling requires a plugin restart.
+debug=1
+dump_gsc=0
+# Zero the unverified weapon-definition pointers (init only, off by default).
+
+[probe]
+statprobe=0
+
