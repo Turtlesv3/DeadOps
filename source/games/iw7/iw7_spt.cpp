@@ -1,4 +1,5 @@
 ﻿#include "iw7_spt.h"
+#include "../../core/app/thread_util.hpp"
 #include "headers.hpp"
 #include "utilities.hpp"
 #include "goldhen.h"
@@ -155,35 +156,8 @@ void setDesiredFov(int v) { g_desiredFov = v; }
 // Menu-independent in-game detection: read the "mapname" dvar string pointer.
 // The dvar pointer global is 0x3E9A6E8; its current value (a string pointer for
 // a string dvar) lives at +0x30, same union slot as cg_fov's float.
-bool isInGame() {
-    uint64_t slot = 0x3E9A6E8ULL + g_slide;
-    uint64_t dvar = 0;
-    if (!readBytes(&dvar, slot, 8) || !hasValidOffset(dvar)) return false;
-
-    uint64_t strPtr = 0;
-    if (!readBytes(&strPtr, dvar + 0x30, 8)) return false;
-    if (!hasValidOffset(strPtr)) return false;
-
-    char name[64] = {0};
-    if (!readBytes(name, strPtr, sizeof(name) - 1)) return false;
-    name[sizeof(name) - 1] = '\0';
-    if (!name[0]) return false;
-
-    // Real maps start with cp_ (zombies/campaign) or mp_ (multiplayer).
-    return !strncmp(name, "cp_", 3) || !strncmp(name, "mp_", 3);
-}
 
 // Read the live cg_fov value from the dvar's value word.
-bool getCurrentFov(float* out) {
-    if (!out) return false;
-    uint64_t fovSlot = 0x1FD3FD8ULL + g_slide;
-    uint64_t dvar = 0;
-    if (!readBytes(&dvar, fovSlot, 8) || !hasValidOffset(dvar)) return false;
-    float f = 0.0f;
-    if (!readBytes(&f, dvar + 0x30, 4)) return false;
-    *out = f;
-    return true;
-}
 
 // True FOV lock, called every frame while in-game. Reads the CURRENT value and
 // only acts when it has drifted from the target. Crucially it issues the game's
@@ -192,56 +166,9 @@ bool getCurrentFov(float* out) {
 // `set` makes `set` a no-op (value already equal -> no callback), which is why
 // the old lock left the rendered FOV stuck at 65. The raw write is then applied
 // as a fallback to reinforce the value in case the Cbuf command is deferred.
-bool enforceFov(int target) {
-    if (target < 40 || target > 130) return false;
-
-    float cur = 0.0f;
-    bool have = getCurrentFov(&cur);
-    if (have && (cur < (float)target - 0.5f || cur > (float)target + 0.5f)) {
-        // Issue the command first so the change callback fires (65 -> target).
-        uint64_t cbuf = 0x1107B80ULL + g_slide;
-        if (hasValidOffset(cbuf)) {
-            typedef int64_t (*CbufFn)(int, const char*);
-            char cmd[32];
-            snprintf(cmd, sizeof(cmd), "set cg_fov %d\n", target);
-            ((CbufFn)(uintptr_t)cbuf)(0, cmd);
-        }
-
-        // Reinforce the stored value in case the Cbuf command is deferred.
-        uint64_t fovSlot = 0x1FD3FD8ULL + g_slide;
-        uint64_t dvar = 0;
-        if (readBytes(&dvar, fovSlot, 8) && hasValidOffset(dvar)) {
-            float f = (float)target;
-            writeBytes(&f, dvar + 0x30, 4);
-        }
-
-        return true;
-    }
-    return false;
-}
 
 // Apply FOV from the saved ini value once at map load (raw write + dvar set).
 // Used for the initial entry apply; continuous enforcement uses enforceFov().
-void applyFovFromConfig(int value) {
-    if (value < 40 || value > 130) return;
-
-    // 1) raw value word
-    uint64_t fovSlot = 0x1FD3FD8ULL + g_slide;
-    uint64_t dvar = 0;
-    if (readBytes(&dvar, fovSlot, 8) && hasValidOffset(dvar)) {
-        float f = (float)value;
-        writeBytes(&f, dvar + 0x30, 4);
-    }
-
-    // 2) game command executor: sub_1107B80(0, "set cg_fov N\n")
-    uint64_t cbuf = 0x1107B80ULL + g_slide;
-    if (hasValidOffset(cbuf)) {
-        typedef int64_t (*CbufFn)(int, const char*);
-        char cmd[32];
-        snprintf(cmd, sizeof(cmd), "set cg_fov %d\n", value);
-        ((CbufFn)(uintptr_t)cbuf)(0, cmd);
-    }
-}
 
 // Compute the two HUD-text JMP patches to reach our helper addresses (which
 // move with the block address / comp-buffer size, i.e. with the mode).
@@ -790,8 +717,7 @@ bool init(uintptr_t base, size_t size) {
     g_ready = true;
     if (g_runDiscover) {
         g_discoverCancel.store(false, std::memory_order_release);
-        if (scePthreadCreate(&g_discoverThread, nullptr, discoverThread, nullptr,
-                             "IW7 Discover") == 0)
+        if (thread_util::spawn(&g_discoverThread, discoverThread, nullptr, "IW7 Discover"))
             g_discoverRunning = true;
     }
     return true;

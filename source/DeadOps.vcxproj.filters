@@ -18,15 +18,15 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Core (shared) -->
-    <ClCompile Include="core\main.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\input.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\overlay.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\gui_audio.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\gui_config.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\gui_fonts.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\utilities.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\ini.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\config.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\app\main.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\app\input.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\render\overlay.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\render\gui_audio.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\config\gui_config.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\render\gui_fonts.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\app\utilities.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\config\ini.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\config\config.cpp"><Filter>core</Filter></ClCompile>
     <!-- Detour engine -->
     <ClCompile Include="detour\detour.cpp"><Filter>detour</Filter></ClCompile>
     <ClCompile Include="detour\hde64.c"><Filter>detour</Filter></ClCompile>
@@ -38,6 +38,7 @@
     <ClCompile Include="games\t6\dlc_unlock.cpp"><Filter>games\t6</Filter></ClCompile>
     <ClCompile Include="games\t6\console.cpp"><Filter>games\t6</Filter></ClCompile>
     <ClCompile Include="games\t7\t7_spt.cpp"><Filter>games\t7</Filter></ClCompile>
+    <ClCompile Include="games\t7\t7_control.cpp"><Filter>games\t7</Filter></ClCompile>
     <ClCompile Include="games\t8\t8_xasset.cpp"><Filter>games\t8</Filter></ClCompile>
     <ClCompile Include="games\t9\t9_xasset.cpp"><Filter>games\t9</Filter></ClCompile>
     <ClCompile Include="games\t9\t9_statprobe.cpp"><Filter>games\t9</Filter></ClCompile>
@@ -59,18 +60,18 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Core (shared) -->
-    <ClInclude Include="core\definitions.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\headers.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\menu.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\app\definitions.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\app\headers.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\app\menu.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\ui\menu.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="core\ui\options.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\overlay.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\game_memory.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\gui_audio.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\gui_config.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\gui_fonts.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\utilities.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\ini.h"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\render\overlay.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\app\game_memory.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\render\gui_audio.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\config\gui_config.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\render\gui_fonts.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\app\utilities.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\config\ini.h"><Filter>core</Filter></ClInclude>
     <!-- Detour engine -->
     <ClInclude Include="detour\detour.hpp"><Filter>detour</Filter></ClInclude>
     <ClInclude Include="detour\hde64.h"><Filter>detour</Filter></ClInclude>
@@ -83,18 +84,19 @@
     <ClInclude Include="games\t6\dlc_unlock.hpp"><Filter>games\t6</Filter></ClInclude>
     <ClInclude Include="games\t6\console.hpp"><Filter>games\t6</Filter></ClInclude>
     <ClInclude Include="games\t7\t7_spt.h"><Filter>games\t7</Filter></ClInclude>
+    <ClInclude Include="games\t7\t7_control.hpp"><Filter>games\t7</Filter></ClInclude>
     <ClInclude Include="games\t8\t8_xasset.h"><Filter>games\t8</Filter></ClInclude>
     <ClInclude Include="games\t9\t9_xasset.h"><Filter>games\t9</Filter></ClInclude>
     <ClInclude Include="games\t9\t9_statprobe.h"><Filter>games\t9</Filter></ClInclude>
     <ClInclude Include="games\iw7\iw7_spt.h"><Filter>games\iw7</Filter></ClInclude>
     <!-- synced from DeadOps.vcxproj -->
-    <ClCompile Include="core\log.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\log\log.cpp"><Filter>core</Filter></ClCompile>
     <!-- synced from DeadOps.vcxproj -->
-    <ClInclude Include="core\offsets.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\log.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\build_info.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\config.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\embedded_assets.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\app\offsets.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\log\log.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\app\build_info.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\config\config.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\app\embedded_assets.hpp"><Filter>core</Filter></ClInclude>
     <ClInclude Include="compiler\stdinc.hpp"><Filter>compiler</Filter></ClInclude>
     <ClInclude Include="compiler\gsc_compile.hpp"><Filter>compiler</Filter></ClInclude>
     <ClInclude Include="compiler\t6\assembler.hpp"><Filter>compiler\t6</Filter></ClInclude>
@@ -120,19 +122,19 @@
     <ClInclude Include="compiler\utils\reader.hpp"><Filter>compiler\utils</Filter></ClInclude>
     <ClInclude Include="compiler\utils\string.hpp"><Filter>compiler\utils</Filter></ClInclude>
     <ClInclude Include="compiler\utils\writer.hpp"><Filter>compiler\utils</Filter></ClInclude>
-    <ClCompile Include="core\t5_checksum.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\sprx_compat.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\gsc_scan.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\inject.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\forcehost.cpp"><Filter>core</Filter></ClCompile>
-    <ClInclude Include="core\t5_checksum.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\t5_checksum_table.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\sprx_compat.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\gsc_scan.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\inject.hpp"><Filter>core</Filter></ClInclude>
-    <ClInclude Include="core\forcehost.hpp"><Filter>core</Filter></ClInclude>
+    <ClCompile Include="core\re\t5_checksum.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\re\sprx_compat.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\re\gsc_scan.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\app\inject.cpp"><Filter>core</Filter></ClCompile>
+    <ClCompile Include="core\session\forcehost.cpp"><Filter>core</Filter></ClCompile>
+    <ClInclude Include="core\re\t5_checksum.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\re\t5_checksum_table.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\re\sprx_compat.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\re\gsc_scan.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\app\inject.hpp"><Filter>core</Filter></ClInclude>
+    <ClInclude Include="core\session\forcehost.hpp"><Filter>core</Filter></ClInclude>
     <ClCompile Include="core\ui\menu.cpp"><Filter>core</Filter></ClCompile>
-    <ClCompile Include="core\session_info.cpp"><Filter>core</Filter></ClCompile>
-    <ClInclude Include="core\session_info.hpp"><Filter>core</Filter></ClInclude>
+    <ClCompile Include="core\session\session_info.cpp"><Filter>core</Filter></ClCompile>
+    <ClInclude Include="core\session\session_info.hpp"><Filter>core</Filter></ClInclude>
   </ItemGroup>
 </Project>

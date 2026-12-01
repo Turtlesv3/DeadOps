@@ -1,4 +1,5 @@
 #include "headers.hpp"
+#include "../../core/app/thread_util.hpp"
 #include "config.hpp"
 #include "t9_statprobe.h"
 
@@ -140,7 +141,7 @@ namespace t9_statprobe
             return;
 
         g_stop.store(false, std::memory_order_release);
-        if (scePthreadCreate(&g_thread, nullptr, pollThread, nullptr, "T9 StatProbe") < 0)
+        if (!thread_util::spawn(&g_thread, pollThread, nullptr, "T9 StatProbe"))
         {
             probeLog("thread create FAILED");
             g_threadRunning.store(false, std::memory_order_release);

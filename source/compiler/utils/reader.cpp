@@ -6,6 +6,8 @@
 #include "stdinc.hpp"
 #include "reader.hpp"
 
+#include <cstring>
+
 namespace xsk::utils
 {
 
@@ -194,18 +196,29 @@ template<> auto reader::read() -> f32
 
 auto reader::read_cstr() -> std::string
 {
-    auto ret = std::string{ reinterpret_cast<char const*>(data_ + pos_) };
-    pos_ += static_cast<u32>(ret.size() + 1);
+    if (pos_ >= size_) return std::string{};
+
+    auto const* start = reinterpret_cast<char const*>(data_ + pos_);
+    auto const* end = static_cast<char const*>(std::memchr(start, 0, size_ - pos_));
+    if (!end) {
+        auto ret = std::string{ start, size_ - pos_ };
+        pos_ = size_;
+        return ret;
+    }
+
+    auto ret = std::string{ start, end };
+    pos_ += static_cast<u32>(end - start) + 1;
     return ret;
 }
 
 auto reader::read_bytes(u32 pos, u32 count) -> std::string
 {
     auto data = std::string{};
+    if (count == 0 || pos > size_ || count > size_ - pos) return data;
 
     data.reserve(count * 3);
 
-    for (auto i = pos; i < pos + count; i++)
+    for (u32 i = pos; i < pos + count; ++i)
     {
         char byte[4];
         std::snprintf(byte, sizeof(byte), "%02X ", *reinterpret_cast<u8 const*>(data_ + i));
@@ -224,7 +237,7 @@ auto reader::is_avail() -> bool
 
 auto reader::seek(u32 size) -> void
 {
-    if (pos_ + size <= size_) pos_ += size;
+    if (pos_ <= size_ && size <= size_ - pos_) pos_ += size;
 }
 
 auto reader::seek_neg(u32 size) -> void
@@ -234,10 +247,15 @@ auto reader::seek_neg(u32 size) -> void
 
 auto reader::align(u32 size) -> u32
 {
+    if (size == 0) return 0;
+
     auto pos = pos_;
+    u32 aligned = size_;
+    if (size - 1 <= size_ && pos_ <= size_ - (size - 1))
+        aligned = (pos_ + size - 1) & ~(size - 1);
+    if (aligned > size_) aligned = size_;
 
-    pos_ = (pos_ + (size - 1)) & ~(size - 1);
-
+    pos_ = aligned;
     return pos_ - pos;
 }
 
@@ -258,7 +276,7 @@ auto reader::pos() -> u32
 
 auto reader::pos(u32 pos) -> void
 {
-    if (pos >= 0 && pos <= size_)
+    if (pos <= size_)
     {
         pos_ = pos;
     }

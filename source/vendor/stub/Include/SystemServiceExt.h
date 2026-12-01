@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Defs//LncUtilDefs.h"
+#include "Defs/LncUtilDefs.h"
 
 #ifdef __cplusplus
 extern "C" {

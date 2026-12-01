@@ -126,6 +126,7 @@ public:
 	template<typename T>
 	void set_uniform_data(sce::Gnmx::LightweightGfxContext& ctx, sce::Gnm::ShaderStage stage, const char* name, const T& data)
 	{
+		(void)ctx;
 		set_uniform_data(stage, name, &data, sizeof(T));
 	}
 

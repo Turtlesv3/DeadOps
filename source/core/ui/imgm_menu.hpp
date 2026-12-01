@@ -10,10 +10,10 @@
 
 #include <source/renderer/imgui/imgui_internal.h>
 
-#include "../overlay.hpp"
-#include "../definitions.hpp"
-#include "../menu.hpp"
-#include "../log.hpp"
+#include "../render/overlay.hpp"
+#include "../app/definitions.hpp"
+#include "../app/menu.hpp"
+#include "../log/log.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -22,7 +22,7 @@
 namespace deadops_ui {
 namespace imgm {
 
-static C_ImMMenu g_menu;
+inline C_ImMMenu g_menu;
 
 inline void initialize() {
     // The base loads its own compressed faces at native 16/16/32px. Scaling a
@@ -73,8 +73,8 @@ inline void applyLayout() {
     g_menu.Font.IconsSize = bodyPx;
     g_menu.Font.PrimarySize = bodyPx;
     g_menu.Font.HeaderSize = titlePx;
-    g_menu.BreakSize = 16.f * (s.fontBreak / 0.35f);
-    g_menu.DescriptionSize = 16.f * (s.fontDescription / 0.30f);
+    g_menu.BreakSize = 16.f * (s.fontBreak / 0.35f) * deadops_ui::g_fontScale;
+    g_menu.DescriptionSize = 16.f * (s.fontDescription / 0.30f) * deadops_ui::g_fontScale;
     g_menu.Padding = 10.f * s.padding / 2.1f;
     // Config 12 reproduces the base default of 100.
     g_menu.ScrollSpeed = s.scrollSpeed * (IMMENU_ITEM_NAME_SCROLL_SPEED / 12.f);
@@ -119,6 +119,7 @@ inline void applyPalette() {
     c.Counter = pc(ColorRole::Counter).pack();
     c.Separator = pc(ColorRole::Chevron).pack();
     c.Primary = bg(ColorRole::SliderFill).pack();
+    c.SliderTrack = bg(ColorRole::SliderTrack).pack();
     c.Description = bg(ColorRole::DescriptionBg).pack();
     c.Description_Text = pc(ColorRole::DescriptionText).pack();
     c.Primary_Text = pc(ColorRole::RowText).pack();
@@ -369,6 +370,10 @@ inline const char* runtimeLabel() {
 
 inline void draw() {
     deadops_ui::tickUIState(); // ImMMenu owns navigation now
+    // Apply a completed number-edit result on the render thread while the
+    // option objects captured by the callback are still alive.
+    double editedValue = 0.0;
+    deadops_ui::numeditPoll(editedValue);
     // Re-scan the script folders while the menu is open so new/edited .gsc
     // files show up without a plugin reload.
     if (g_open) {
@@ -416,6 +421,13 @@ inline void draw() {
     g_menu.SetTitleText(menu.name());
     g_menu.SetFooterText(runtimeLabel());
     pumpMenuInput();
+    // CIRCLE at root can close the menu inside pumpMenuInput(), after the
+    // visibility guard above. Do not draw one stale frame for a closed menu.
+    if (!g_open || !stackValid()) {
+        g_menuVisible = false;
+        drawToastsSafe();
+        return;
+    }
 
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
     const ImVec2 lo(g_menu.m_Pos.x * disp.x, g_menu.m_Pos.y * disp.y);
@@ -429,7 +441,7 @@ inline void draw() {
         static bool s_openLogged = false;
         if (g_open && !s_openLogged) {
             s_openLogged = true;
-            DO_INFO("imgm", "draw open=%d stack=%d rows=%d selectable=%d selected=%d pos=%.3f,%.3f width=%.3f fonts=%p/%p/%p",
+            DO_DBG("imgm", "draw open=%d stack=%d rows=%d selectable=%d selected=%d pos=%.3f,%.3f width=%.3f fonts=%p/%p/%p",
                     (int)g_open, (int)stackValid(), g_menu.Item.GetCount(),
                     g_menu.Item.GetSelectableCount(), g_menu.Item.m_Selected,
                     g_menu.m_Pos.x, g_menu.m_Pos.y, g_menu.m_FrameWidth,

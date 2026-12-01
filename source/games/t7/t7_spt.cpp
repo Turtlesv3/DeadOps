@@ -3,9 +3,12 @@
 #include "utilities.hpp"
 #include "goldhen.h"
 #include "ini.h"
+#include "sprx_compat.hpp"
 
 #include <sys/dmem.h>
 #include <kernel.h>
+#include <vector>
+#include <atomic>
 
 // BO3 1.33 injection via a single ScriptParseTree slot. The slot address is
 // tried as both an absolute address and a base-relative offset; the candidate
@@ -22,16 +25,24 @@ struct ScriptParseTree {
     void* buffer;      // +0x10
 };
 
-static constexpr uint64_t kBufferFieldOffset = 0x10;
 static constexpr uint32_t kCrc32BufferOffset  = 0x08;
 static constexpr uint32_t kMaxScriptSize      = 16u * 1024u * 1024u;
 
 // Slot address candidates (tried in order).
 static constexpr uint64_t kSlotCandidates[] = {
-    0x547EEF0ULL,   // absolute address
+    0x547EEF0ULL,   // absolute address (fallback)
 };
 
+// AIO-PRX bo3.cpp: BO3_SCRIPT_POINTER marks the ScriptParseTree array. The
+// hardcoded slot goes stale between updates; locating the array at runtime and
+// matching the script name is the working AIO/GSCLabs approach.
+constexpr uint64_t kScriptPointerValue = 0x20003201E0ULL;
+constexpr uint64_t kSptGlobOffset      = 0x547EBC0ULL; // AIO bo3_init.cpp:52
+constexpr const char* kSptTarget       = "scripts/shared/duplicaterender_mgr.gsc";
+
 static uint64_t g_base = 0;
+static int g_pendingMenu = -1;
+static int g_pendingAttempts = 0;
 static bool g_ready = false;
 static uint64_t g_slotAddr = 0;   // resolved slot address
 static uint64_t g_configuredSlot = 0; // optional slot= override from inject.conf
@@ -40,7 +51,13 @@ static uint64_t g_configuredSlot = 0; // optional slot= override from inject.con
 static char* g_originalBuffer = nullptr;
 static uint32_t g_originalLength = 0;
 static char* g_injectedBuffer = nullptr;
+static size_t g_injectedSize = 0;
 static bool g_hasInjection = false;
+
+static std::atomic<bool> g_assetRequested{false};
+
+struct StagedScript { const void* data; size_t len; };
+static std::atomic<const StagedScript*> g_staged{nullptr};
 static char g_currentSource[512] = {0};
 static int64_t g_currentMtime = 0;
 
@@ -48,24 +65,27 @@ static int64_t g_currentMtime = 0;
 // (a parsed script is not un-parsed mid-match). Freeing it immediately is a
 // use-after-free. Retire it into a ring instead; the oldest entry has had the
 // most time to become unreferenced when the ring wraps.
-static constexpr int kRetiredCapacity = 16;
-static char* g_retiredBuffers[kRetiredCapacity] = {};
-static int g_retiredHead = 0;
+// The game can keep referencing a script buffer long after a later inject.
+// Never free them while the process is alive; release only at shutdown.
+static std::vector<char*> g_retiredBuffers;
+static std::vector<const StagedScript*> g_retiredStages;
 
 static void retireBuffer(char* p) {
-    if (!p) return;
-    if (g_retiredBuffers[g_retiredHead])
-        free(g_retiredBuffers[g_retiredHead]);
-    g_retiredBuffers[g_retiredHead] = p;
-    g_retiredHead = (g_retiredHead + 1) % kRetiredCapacity;
+    if (p) g_retiredBuffers.push_back(p);
+}
+
+static void retireStage(const StagedScript* p) {
+    if (p) g_retiredStages.push_back(p);
 }
 
 static void freeRetiredBuffers() {
-    for (int i = 0; i < kRetiredCapacity; ++i) {
-        free(g_retiredBuffers[i]);
-        g_retiredBuffers[i] = nullptr;
-    }
-    g_retiredHead = 0;
+    for (char* p : g_retiredBuffers) free(p);
+    g_retiredBuffers.clear();
+}
+
+static void freeRetiredStages() {
+    for (const StagedScript* p : g_retiredStages) delete p;
+    g_retiredStages.clear();
 }
 
 // ---------- low-level helpers ----------
@@ -113,17 +133,85 @@ static bool readSlotAt(uint64_t addr, ScriptParseTree* out) {
 
 static bool ensureSlot(); // defined below; used by tick()/reloadConfig()
 
+// Scan the game module for the qword that starts the SPT array, then for the
+// pointer to it. Mirrors AIO-PRX bo3_locate_spt_glob().
+static bool scanQwordBulk(uint64_t base, uint64_t size, uint64_t value, uint64_t* outAddr)
+{
+    constexpr uint64_t kChunk = 64ULL * 1024;
+    constexpr uint64_t kCap = 128ULL * 1024 * 1024;
+    if (size > kCap) size = kCap;
+    uint8_t buf[64 * 1024 + 8];
+    for (uint64_t off = 0; off + 8 <= size; off += kChunk)
+    {
+        const uint64_t want = ((size - off) < kChunk + 8) ? (size - off) : (kChunk + 8);
+        if (gh_read(buf, base + off, (uint32_t)want) != 0) continue;
+        for (uint64_t i = 0; i + 8 <= want; i += 8)
+        {
+            uint64_t q = 0;
+            memcpy(&q, buf + i, sizeof(q));
+            if (q == value) {
+                if (outAddr) *outAddr = base + off + i;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Scan the game module for the qword that starts the SPT array, then for the
+// pointer to it. Mirrors AIO-PRX bo3_locate_spt_glob(). Bulk reads keep this
+// bounded: one syscall per 64 KB instead of one per qword.
+static uint64_t locateSptGlob() {
+    const uint64_t base = getBaseAddress();
+    const uint64_t size = getModuleSize();
+    if (!base || !size) return getBaseAddress() + kSptGlobOffset;
+
+    uint64_t hit = 0;
+    if (scanQwordBulk(base, size, kScriptPointerValue, &hit) && hit >= 0x28) {
+        const uint64_t start = hit - 0x28;
+        if (scanQwordBulk(base, size, start, &hit)) return hit;
+    }
+    return getBaseAddress() + kSptGlobOffset;
+}
+
+// Walk the entry array (stride 24) and match the script name AIO injects into.
+static uint64_t findSlotByTarget() {
+    const uint64_t glob = locateSptGlob();
+    if (!glob) return 0;
+    uint64_t list = 0;
+    uint32_t count = 0;
+    if (!readBytes(&list, glob, sizeof(list)) ||
+        !readBytes(&count, glob + 0x14, sizeof(count)) ||
+        !list || count == 0 || count > 4096) return 0;
+    char name[256] = {};
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint64_t entry = list + (uint64_t)i * 24;
+        uint64_t namePtr = 0;
+        if (!readBytes(&namePtr, entry, sizeof(namePtr)) || !readGameString(namePtr, name, sizeof(name)))
+            continue;
+        if (!strcmp(name, kSptTarget)) return entry;
+    }
+    return 0;
+}
+
 // Resolve the slot by validating the known candidate address. The slot only
 // becomes populated after the game loads its scripts, so this is re-attempted
 // on each inject (ensureSlot). No memory scan: dereferencing arbitrary pointers
 // in a wide scan is unsafe and caused a crash.
 static bool resolveSlot(uint64_t* outAddr) {
+    // Dynamic AIO-style lookup first.
+    const uint64_t dynamicSlot = findSlotByTarget();
+    if (dynamicSlot) {
+        if (outAddr) *outAddr = dynamicSlot;
+        infoPrint("[T7-SPT] dynamic slot @0x%llX", (unsigned long long)dynamicSlot);
+        return true;
+    }
     // A configured slot always takes priority over the hardcoded candidate.
     if (g_configuredSlot) {
         ScriptParseTree t;
         if (readSlotAt(g_configuredSlot, &t) && looksLikeScriptParseTree(t)) {
             if (outAddr) *outAddr = g_configuredSlot;
-            dbgPrint("[T7-SPT] configured slot @0x%llX ready (len=%d)",
+            infoPrint("[T7-SPT] configured slot @0x%llX ready (len=%d)",
                      (unsigned long long)g_configuredSlot, t.length);
             return true;
         }
@@ -133,7 +221,7 @@ static bool resolveSlot(uint64_t* outAddr) {
         if (readSlotAt(candidate, &t)) {
             if (looksLikeScriptParseTree(t)) {
                 if (outAddr) *outAddr = candidate;
-                dbgPrint("[T7-SPT] slot @0x%llX ready (name=%p len=%d)",
+                infoPrint("[T7-SPT] slot @0x%llX ready (name=%p len=%d)",
                          (unsigned long long)candidate, (void*)t.name, t.length);
                 return true;
             }
@@ -210,21 +298,37 @@ bool init(uintptr_t base, size_t size) {
     return true;
 }
 
+static bool retryPending();
+
 void tick() {
-    if (g_ready && !g_slotAddr) ensureSlot();
+    static uint64_t s_nextScan = 0;
+    const uint64_t now = sceKernelGetProcessTime();
+    if (g_ready && !g_slotAddr && now >= s_nextScan) {
+        s_nextScan = now + 500000;
+        ensureSlot();
+    }
+    retryPending();
 }
 
+
 void shutdown() {
+    retireStage(g_staged.exchange(nullptr, std::memory_order_acq_rel));
     retireBuffer(g_injectedBuffer);
+    freeRetiredStages();
     freeRetiredBuffers();
     g_injectedBuffer = nullptr;
     g_hasInjection = false;
     g_ready = false;
     g_slotAddr = 0;
     g_base = 0;
+    g_pendingMenu = -1;
+    g_pendingAttempts = 0;
 }
 
 bool isReady() { return g_ready && g_base != 0; }
+
+void retireAssetBuffer(char* p) { retireBuffer(p); }
+
 
 static bool ensureSlot() {
     if (g_slotAddr) return true;
@@ -242,7 +346,11 @@ static bool ensureSlot() {
 static bool revalidateSlot() {
     if (g_slotAddr) {
         ScriptParseTree t;
-        if (readSlotAt(g_slotAddr, &t) && looksLikeScriptParseTree(t)) return true;
+        if (readSlotAt(g_slotAddr, &t) && looksLikeScriptParseTree(t)) {
+            char slotName[256] = {};
+            if (readGameString((uint64_t)t.name, slotName, sizeof(slotName)) &&
+                strcmp(slotName, kSptTarget) == 0) return true;
+        }
         g_slotAddr = 0;
     }
     return ensureSlot();
@@ -270,6 +378,8 @@ bool inject(const char* asset_name, void* original_entry, const void* data, size
         return false;
     }
 
+    infoPrint("[T7-SPT] injecting %llu bytes into slot 0x%llX",
+              (unsigned long long)data_size, (unsigned long long)g_slotAddr);
     ScriptParseTree tree;
     if (!readSlotAt(g_slotAddr, &tree)) {
         errPrint("[T7-SPT] inject FAILED: read slot");
@@ -280,9 +390,26 @@ bool inject(const char* asset_name, void* original_entry, const void* data, size
         return false;
     }
 
+    // GSC Labs T7 branch: validate the script magic against the original,
+    // then carve a near-base buffer and repoint the SPT buffer field only.
+    // The SPT length field is NEVER changed - it is the zone allocation size,
+    // not the script size. Writing the script size there is what faults.
+    uint64_t ogMagic = 0;
+    readBytes(&ogMagic, (uint64_t)tree.buffer, sizeof(ogMagic));
+    uint64_t newMagic = 0;
+    if (data_size >= sizeof(newMagic)) memcpy(&newMagic, data, sizeof(newMagic));
+    if (!ogMagic || ogMagic != newMagic) {
+        errPrint("[T7-SPT] inject FAILED: magic mismatch (og=0x%llX new=0x%llX)",
+                 (unsigned long long)ogMagic, (unsigned long long)newMagic);
+        return false;
+    }
+
     uint32_t crc32 = 0;
     readBytes(&crc32, (uint64_t)tree.buffer + kCrc32BufferOffset, sizeof(crc32));
 
+    // Staging uses the ordinary heap. The near-base mmap carve belongs in
+    // the asset hook, where the game's address space is stable - carving at
+    // inject time can overwrite pages the loader is still setting up.
     char* mem = (char*)malloc(data_size + 1);
     if (!mem) { errPrint("[T7-SPT] inject FAILED: malloc"); return false; }
     memcpy(mem, data, data_size);
@@ -294,26 +421,15 @@ bool inject(const char* asset_name, void* original_entry, const void* data, size
         g_originalLength = (uint32_t)tree.length;
     }
 
-    // Write the new pointer BEFORE freeing the old buffer, so a failed write
-    // leaves the game pointing at a still-valid buffer.
-    if (!writeBytes(&mem, g_slotAddr + kBufferFieldOffset, sizeof(mem))) {
-        errPrint("[T7-SPT] inject FAILED: write buffer ptr");
-        free(mem);
-        return false;
-    }
-    uint32_t len = (uint32_t)data_size;
-    if (!writeBytes(&len, g_slotAddr + 0x08, sizeof(len))) {
-        errPrint("[T7-SPT] inject FAILED: write length");
-        // Undo the pointer swap so the slot keeps pointing at a valid buffer.
-        writeBytes(&tree.buffer, g_slotAddr + kBufferFieldOffset, sizeof(tree.buffer));
-        free(mem);
-        return false;
-    }
+    const StagedScript* previous = g_staged.exchange(
+        new StagedScript{mem, data_size}, std::memory_order_acq_rel);
+    retireStage(previous);
 
     retireBuffer(g_injectedBuffer);
     g_injectedBuffer = mem;
+    g_injectedSize = data_size;
 
-    infoPrint("[T7-SPT] INJECTED %zu bytes (crc32=0x%X)", data_size, crc32);
+    infoPrint("[T7-SPT] STAGED %zu bytes (crc32=0x%X) for asset hook", data_size, crc32);
     g_hasInjection = true;
     return true;
 }
@@ -326,22 +442,16 @@ bool restore(const char* asset_name) {
         return false;
     }
 
-    if (g_originalBuffer) {
-        if (!writeBytes(&g_originalBuffer, g_slotAddr + kBufferFieldOffset,
-                        sizeof(g_originalBuffer))) {
+    retireStage(g_staged.exchange(nullptr, std::memory_order_acq_rel));
+    if (g_assetRequested.exchange(false, std::memory_order_acq_rel) &&
+        g_originalBuffer && g_slotAddr) {
+        if (!writeBytes(&g_originalBuffer, g_slotAddr + 0x10,
+                        sizeof(g_originalBuffer)))
             errPrint("[T7-SPT] restore FAILED: write original buffer ptr");
-            return false;
-        }
-        if (!writeBytes(&g_originalLength, g_slotAddr + 0x08, sizeof(g_originalLength))) {
-            errPrint("[T7-SPT] restore FAILED: write original length");
-            // Put the injected pointer back so the slot stays self-consistent.
-            writeBytes(&g_injectedBuffer, g_slotAddr + kBufferFieldOffset,
-                       sizeof(g_injectedBuffer));
-            return false;
-        }
     }
     retireBuffer(g_injectedBuffer);
     g_injectedBuffer = nullptr;
+    g_injectedSize = 0;
     g_hasInjection = false;
     g_currentSource[0] = '\0';
     infoPrint("[T7-SPT] restored original buffer");
@@ -501,10 +611,55 @@ int reloadConfig() {
 int getMenuCount() { return g_menuCount; }
 const ConfigMenu* getMenu(int i) { return (i >= 0 && i < g_menuCount) ? &g_menus[i] : nullptr; }
 
+static bool retryPending() {
+    if (g_pendingMenu < 0 || g_pendingMenu >= g_menuCount || !isReady()) {
+        g_pendingMenu = -1;
+        return false;
+    }
+    if (!g_slotAddr || !revalidateSlot()) {
+        g_slotAddr = 0;
+        if (!ensureSlot()) return false;
+    }
+    char status[128] = {};
+    ConfigMenu* m = &g_menus[g_pendingMenu];
+    if (!injectFromFile(m->target, m->dataPath, true, status, sizeof(status))) {
+        if (++g_pendingAttempts >= 900) {
+            errPrint("[T7-SPT] pending inject gave up: %s", status);
+            g_pendingMenu = -1;
+        }
+        return false;
+    }
+    m->enabled = true;
+    infoPrint("[T7-SPT] pending inject applied: %s", m->name);
+    g_pendingMenu = -1;
+    g_pendingAttempts = 0;
+    return true;
+}
+
+bool stagedBuffer(const void** data, size_t* len) {
+    const StagedScript* snap = g_staged.load(std::memory_order_acquire);
+    if (!snap || !snap->data || !snap->len) return false;
+    if (data) *data = snap->data;
+    if (len) *len = snap->len;
+    return true;
+}
+
+void noteAssetRequest() { g_assetRequested.store(true, std::memory_order_release); }
+bool assetRequested() { return g_assetRequested.load(std::memory_order_acquire); }
+
 bool applyMenu(int i, char* status, size_t cap) {
     if (i < 0 || i >= g_menuCount) return false;
     ConfigMenu* m = &g_menus[i];
+    infoPrint("[T7-SPT] apply menu %d mode=%d target='%s' file=%s",
+              i, (int)m->mode, m->target, m->dataPath);
     bool ok = injectFromFile(m->target, m->dataPath, true, status, cap);
+    if (!ok && status && (strstr(status, "not ready") || strstr(status, "slot"))) {
+        g_pendingMenu = i;
+        g_pendingAttempts = 0;
+        snprintf(status, cap, "queued - retrying when ready");
+        infoPrint("[T7-SPT] queued %s", m->name);
+        return true;
+    }
     m->enabled = ok;
     return ok;
 }

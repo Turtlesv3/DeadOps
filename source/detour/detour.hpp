@@ -1,6 +1,6 @@
 #pragma once
 
-#include "log.hpp"
+#include "../core/log/log.hpp"
 
 #define DETOUR_MAX_PATCH 32
 
@@ -35,7 +35,7 @@ void detourDetach(detour* This);
             }                                                               \
             else                                                            \
             {                                                               \
-                DO_INFO("detour", "hooked %s at 0x%llX -> 0x%llX "          \
+                DO_DBG("detour", "hooked %s at 0x%llX -> 0x%llX "          \
                     "(stub 0x%llX, %zu bytes patched)",                     \
                     #name,                                                  \
                     (unsigned long long)(offset),                           \

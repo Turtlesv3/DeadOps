@@ -1,5 +1,5 @@
 #include "console.hpp"
-#include "../../core/offsets.hpp"
+#include "../../core/app/offsets.hpp"
 #include "headers.hpp"
 #include "minhook.h"
 #include <kernel.h>
@@ -9,17 +9,12 @@
 #include <mutex>
 #include "goldhen.h"
 #include "iw7_spt.h"
-#include "../../core/session_info.hpp"
+#include "../../core/session/session_info.hpp"
+#include "../../core/re/gsc_scan.hpp"
+#include "../../core/session/t6_start.hpp"
 
 // Game-pointer reads go through one guarded helper. A stale RVA or a pointer
 // near a page boundary must be rejected, not fault the calling hook.
-static bool safeGameRead(uint64_t addr, void* out, size_t len) {
-    if (!addr || len == 0) return false;
-    uintptr_t a = (uintptr_t)addr;
-    if (readableEnd(a, len) < a + len) return false;
-    memcpy(out, (const void*)a, len);
-    return true;
-}
 
 // Cbuf_AddText signature (Treyarch): void Cbuf_AddText(int localClientNum, const char* text)
 typedef void (*CbufAddText_t)(int, const char*);
@@ -153,53 +148,6 @@ bool console::iw7SetFov(float v) {
 
 // In-game detection via the mapname dvar, using the SAME proven address
 // resolution as the FOV slider (iw7Addr -> getBaseAddress()-0x400000).
-bool console::iw7IsInGame() {
-    if (!isIw7()) return false;
-    // Fast path: our ZM script is only substituted into a loaded map, so an
-    // active injection is a reliable "in a match" signal even when the mapname
-    // dvar can't be read (builds with a different dvar layout).
-    if (iw7::isApplied(0)) return true;
-    uint64_t slot = iw7Addr(offsets::IW7_MAPNAME_SLOT);
-    if (!hasValidOffset(slot)) {
-        dbgPrint("[FOVDBG] bad slot 0x%llX", (unsigned long long)slot);
-        return false;
-    }
-
-    uint64_t dvar = 0;
-    if (gh_read(&dvar, slot, 8) != 0 || !hasValidOffset(dvar)) {
-        dbgPrint("[FOVDBG] bad dvar 0x%llX (slot 0x%llX)",
-                 (unsigned long long)dvar, (unsigned long long)slot);
-        return false;
-    }
-
-    uint64_t strPtr = 0;
-    if (gh_read(&strPtr, dvar + 0x30, 8) != 0 || !hasValidOffset(strPtr)) {
-        dbgPrint("[FOVDBG] bad strPtr 0x%llX (dvar 0x%llX +0x30)",
-                 (unsigned long long)strPtr, (unsigned long long)dvar);
-        return false;
-    }
-
-    char name[64] = {0};
-    if (gh_read(name, strPtr, sizeof(name) - 1) != 0) {
-        dbgPrint("[FOVDBG] gh_read name failed (strPtr 0x%llX)", (unsigned long long)strPtr);
-        return false;
-    }
-    name[sizeof(name) - 1] = '\0';
-    if (!name[0]) {
-        dbgPrint("[FOVDBG] empty mapname (strPtr 0x%llX)", (unsigned long long)strPtr);
-        return false;
-    }
-    bool result = !strncmp(name, "cp_", 3) || !strncmp(name, "mp_", 3);
-    static uint64_t s_dbgAt = 0;
-    uint64_t now = sceKernelGetProcessTime();
-    if (now >= s_dbgAt) {
-        s_dbgAt = now + 2000000;
-        dbgPrint("[FOVDBG] mapname='%s' strPtr=0x%llX result=%d base=0x%llX slot=0x%llX",
-                 name, (unsigned long long)strPtr, result ? 1 : 0,
-                 (unsigned long long)getBaseAddress(), (unsigned long long)slot);
-    }
-    return result;
-}
 
 // FOV lock tick. We don't trust a value comparison here: the dvar's stored
 // float can read as our target while the renderer still shows the game's 65.
@@ -233,7 +181,6 @@ bool console::exec(const char* cmd) {
 struct Feature { const char* name; const char* cmds; };
 
 // T6 / Black Ops II. Grouped into contiguous sections so the overlay can
-// render section headers; featureSection() maps each section's first entry.
 // NOTE: the cheat-flagged dvars (cg_thirdPerson, r_fullbright,
 // player_sustainAmmo, timescale, jump_height, cg_drawFPS) crash this build
 // when changed through `set`, so they are deliberately not listed.
@@ -242,7 +189,9 @@ static const Feature g_featT6[] = {
     { "EXIT: disconnect",     "disconnect" },
     { "Restart round (fast)", "fast_restart" },
     { "Restart map",          "map_restart" },
-    { "Cycle map",            "map_rotate" },
+    { "Force start",          NULL },
+    { "Load multiplayer",     "startMultiplayer\n" },
+    { "Load zombies",         "startZombies\n" },
 
     // ---- STATS -------------------------------------------------------------
     { "Level 55 (rank)",
@@ -318,17 +267,6 @@ const char* console::featureName(int i) {
 
 // Returns a section label when i is the first entry of a Tools section.
 // Matched by name so reordering entries can't desync the header.
-const char* console::featureSection(int i) {
-    static const char* const kFirst[] = {
-        "UNLOCK ALL LOOT (variants/camos)", "EXIT: disconnect", "Level 55 (rank)",
-        "Restore dvars", "Run custom cmd.txt"
-    };
-    static const char* const kLabel[] = { "SESSION", "SESSION", "STATS", "UTILITIES", "CUSTOM" };
-    const char* name = featureName(i);
-    for (int k = 0; k < 5; ++k)
-        if (!strcmp(name, kFirst[k])) return kLabel[k];
-    return nullptr;
-}
 
 static bool execLine(const char* line) {
     if (isIw7()) return console::iw7Exec(line);
@@ -376,6 +314,11 @@ bool console::runFeature(int i) {
             setMessage("GSC memory scan started");
             return true;
         }
+        if (!strcmp(set[i].name, "Force start")) {
+            const bool ok = t6_start::arm();
+            setMessage("Force start: %s (current lobby)", ok ? "OK" : "FAILED");
+            return ok;
+        }
         bool ok = runCmds(set[i].cmds);
         setMessage("%s: %s", set[i].name, ok ? "OK" : "FAILED");
         return ok;
@@ -409,7 +352,3 @@ int console::runFile() {
     return count;
 }
 
-void console::lastMessage(char* out, int cap) {
-    std::lock_guard<std::recursive_mutex> lock(g_consoleMutex);
-    if (out && cap > 0) { strncpy(out, g_msg, cap - 1); out[cap - 1] = '\0'; }
-}

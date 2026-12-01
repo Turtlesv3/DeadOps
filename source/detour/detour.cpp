@@ -442,7 +442,8 @@ void detourDetach(detour* This)
     if (!This || !This->installed)
         return;
 
-    detourWriteVerified(This->functionPtr, This->original, This->patchSize);
+    if (!detourWriteVerified(This->functionPtr, This->original, This->patchSize))
+        return;
 
     // Do NOT unmap the stub. On game close, threads can still be mid-call
     // inside a hooked function (scePadReadState runs every frame); unmapping

@@ -89,3 +89,13 @@ replacement for those headers.
 the ImGuiMMenu renderer for the ORBIS renderer and DeadOps input model. The
 Option classes in `source/core/ui/options.hpp` supply row names,
 actions and value text only
+
+## GSC Labs SPRX (RE tools port)
+
+- **Files:** `source/core/app/utilities.cpp`, `source/core/app/main.cpp`,
+  `source/games/t7/t7_spt.cpp`, `source/games/t7/t7_spt.h`
+- Runtime `DB_FindXAssetHeader` resolution (`ui_scrollbar` xref, callee/function-start
+  walk), dynamic ScriptParseTree lookup, and the large-script buffer-carving path are
+  adapted from GSC Labs SPRX (`PS4/utilities.cpp`, `PS4/main.cpp`, `PS4/definitions.hpp`).
+- **License:** GNU General Public License v3 or later. Those ported routines, and
+  the DeadOps build containing them, are distributed under GPL-3.0-or-later.

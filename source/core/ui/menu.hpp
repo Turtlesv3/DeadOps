@@ -4,7 +4,7 @@
 // Rendering uses ImGui 1.92 primitives,
 // liborbisrender textures and the host font array.
 
-#include "../overlay.hpp"
+#include "../render/overlay.hpp"
 #include <liborbisrender.h>
 
 #include <algorithm>
@@ -19,6 +19,7 @@
 #include <mutex>
 #include <stack>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace deadops_ui {
@@ -223,8 +224,13 @@ inline float g_fontScale = 1.0f;
 inline float g_uiOpacity = 1.0f;
 inline float g_repeatInitial = 0.25f;
 inline float g_repeatInterval = 0.05f;
-inline std::function<bool(float&, float, float)> g_numberEditHook;
-inline float g_base = 0.0f;
+// Asynchronous number editor. Producers post a request; the render thread
+// polls completion via numeditPoll(), so the IME dialog never blocks a flip.
+bool numeditBegin(double current, double min, double max,
+                  std::function<void(double)> apply);
+int numeditPoll(double& out);   // 0 = waiting, 1 = accepted, 2 = cancelled/failed
+bool numeditBusy();
+void numeditCancel();
 
 // ---- Drawing primitives --------------------------------------------------
 inline ImFont* fontAt(int id) { (void)id; return overlay::primaryFont(); }
@@ -276,7 +282,6 @@ public:
     abstractOption(std::string name, std::string description)
         : m_name(std::move(name)), m_description(std::move(description)) {}
     virtual ~abstractOption() = default;
-    virtual void draw(bool selected) { (void)selected; }
     virtual void action(eActionType type) { (void)type; }
     virtual std::string valueText() const { return {}; }
     virtual bool* toggleValuePtr() { return nullptr; }
@@ -347,25 +352,6 @@ public:
         m_current = 0;
     }
 
-    void handle(const std::string& noOptions) {
-        once();
-        if (m_options.empty()) {
-            const ImVec2 display = ImGui::GetIO().DisplaySize;
-            const float scale = std::clamp(display.y / 1080.0f, 0.65f, 2.0f);
-            text(fontAt(0), 16.0f * scale, noOptions,
-                 ImVec2(display.x * g_guiStyle.posX, g_base), paletteColor(ColorRole::RowText));
-            g_base += display.y * g_guiStyle.optionSize;
-            return;
-        }
-        adjustScrollPosition();
-        const std::size_t end = std::min(m_options.size(), m_scrollPosition + visibleRows());
-        for (std::size_t i = m_scrollPosition; i < end; ++i) {
-            m_options[i]->draw(i == m_current);
-        }
-        m_current = std::clamp(m_current, static_cast<std::size_t>(0), m_options.size() - 1);
-        skipBreak();
-    }
-
     void action(eActionType type) {
         once();
         if (m_options.empty()) return;
@@ -399,6 +385,7 @@ public:
     std::size_t current() const { return m_current; }
     std::size_t scrollPosition() const { return m_scrollPosition; }
     const std::vector<std::shared_ptr<abstractOption>>& options() const { return m_options; }
+    void setScroll(std::size_t position) { m_scrollPosition = position; }
     void setCurrent(std::size_t index) {
         if (m_options.empty()) { m_current = 0; return; }
         m_current = std::clamp(index, static_cast<std::size_t>(0), m_options.size() - 1);
@@ -456,6 +443,11 @@ inline bool g_preserveStack = false; // keep submenu position across a close/reo
 inline bool g_pushMenu = false;
 inline submenu g_menu{"Home"};
 inline std::stack<submenu> g_menus;
+// Cursor positions survive leaving and re-entering a submenu by name. The
+// static submenu object is only a template; the stack copy is what the user
+// actually navigates.
+struct MenuCursor { std::size_t current; std::size_t scroll; };
+inline std::unordered_map<std::string, MenuCursor> g_menuCursors;
 
 inline submenu& currentMenu() { return g_menus.top(); }
 inline bool stackValid() { return !g_menus.empty(); }
@@ -463,6 +455,11 @@ inline bool stackValid() { return !g_menus.empty(); }
 inline void pushMenu(submenu* menu) {
     if (!menu) return;
     g_menu = *menu;
+    auto it = g_menuCursors.find(g_menu.name());
+    if (it != g_menuCursors.end()) {
+        g_menu.setCurrent(it->second.current);
+        g_menu.setScroll(it->second.scroll);
+    }
     g_pushMenu = true;
 }
 
@@ -476,6 +473,8 @@ inline void popMenu() {
         // and the close path writes config, which must not re-enter here.
         return;
     }
+    submenu& leaving = currentMenu();
+    g_menuCursors[leaving.name()] = {leaving.current(), leaving.scrollPosition()};
     g_menus.pop();
 }
 
@@ -484,7 +483,6 @@ inline void resetState() {
     g_menu = submenu{"Home"};
     g_pushMenu = true;
     g_open = false;
-    g_base = 0.0f;
 }
 
 inline std::atomic<bool> g_pending[6];
@@ -516,7 +514,9 @@ inline void tickUIState() {
     if (!g_open || !stackValid()) return;
     if (g_pushMenu) { g_menus.push(g_menu); g_pushMenu = false; }
     if (!g_open || !stackValid()) return;
-    if (g_rebuildPending) { g_rebuildPending = false; rebuild(); }
+    // A pending IME result holds callbacks into the current option objects.
+    // Do not rebuild underneath it.
+    if (g_rebuildPending && !numeditBusy()) { g_rebuildPending = false; rebuild(); }
 }
 
 // ---- Toasts ---------------------------------------------------------------
@@ -525,8 +525,8 @@ inline void tickUIState() {
 // draws them in drawToasts(). GTA-style: colour bar, slide-in, hold, fade-out.
 struct toastItem {
     std::string text;
-    color bar;
-    float born;
+    int tone;          // 0 = info, 1 = good, 2 = bad; resolved on render thread
+    uint64_t bornUs;
     float duration;
 };
 
@@ -543,15 +543,29 @@ inline color withAlpha(color c, float a) {
     return color(c.r, c.g, c.b, (u8)(std::clamp(a, 0.0f, 1.0f) * (float)c.a));
 }
 
+inline bool hasToasts() {
+    std::lock_guard<std::mutex> lock(g_toastMutex);
+    return !g_toasts.empty();
+}
+
 inline color toastInfo() { return unpackColor(g_guiStyle.palette[(int)ColorRole::Header]); }
 inline color toastGood() { return unpackColor(g_guiStyle.palette[(int)ColorRole::ToggleOn]); }
 inline color toastBad() { return unpackColor(g_guiStyle.palette[(int)ColorRole::ToggleOff]); }
 
-inline void toast(std::string text, color bar = toastInfo(), float duration = 2.8f) {
+inline color toastColor(int tone) {
+    if (tone == 1) return toastGood();
+    if (tone == 2) return toastBad();
+    return toastInfo();
+}
+
+inline void toast(std::string text, int tone = 0, float duration = 2.8f) {
     if (text.empty()) return;
     std::lock_guard<std::mutex> lock(g_toastMutex);
     if (g_toasts.size() >= 5) g_toasts.erase(g_toasts.begin());
-    g_toasts.push_back({std::move(text), bar, (float)ImGui::GetTime(), duration});
+    // Stamp on the calling thread from the ORBIS monotonic clock; never call
+    // ImGui from a pad/config producer.
+    g_toasts.push_back({std::move(text), tone,
+                        (uint64_t)sceKernelGetProcessTime(), duration});
 }
 
 // Called once per frame from the overlay render callback, outside the menu
@@ -559,9 +573,10 @@ inline void toast(std::string text, color bar = toastInfo(), float duration = 2.
 inline void drawToasts() {
     std::lock_guard<std::mutex> lock(g_toastMutex);
     if (g_toasts.empty()) return;
-    const float now = (float)ImGui::GetTime();
+    const uint64_t nowUs = (uint64_t)sceKernelGetProcessTime();
     for (auto it = g_toasts.begin(); it != g_toasts.end(); ) {
-        if (now - it->born >= it->duration) it = g_toasts.erase(it);
+        const float age = (float)(nowUs - it->bornUs) / 1000000.0f;
+        if (age >= it->duration) it = g_toasts.erase(it);
         else ++it;
     }
     if (g_toasts.empty()) return;
@@ -602,7 +617,8 @@ inline void drawToasts() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float y = baseY;
     for (const auto& item : g_toasts) {
-        const float age = now - item.born;
+        const color bar = toastColor(item.tone);
+        const float age = (float)(nowUs - item.bornUs) / 1000000.0f;
         const float inT = std::clamp(age / 0.22f, 0.0f, 1.0f);
         const float outT = std::clamp((item.duration - age) / 0.40f, 0.0f, 1.0f);
         const float eased = 1.0f - std::pow(1.0f - ease_smooth(inT), 3.0f);
@@ -625,7 +641,7 @@ inline void drawToasts() {
 
         // Accent strip on the left edge.
         dl->AddRectFilled(p0, ImVec2(p0.x + accentW, p1.y),
-                          withAlpha(item.bar, alpha).pack(), 2.0f * scale);
+                          withAlpha(bar, alpha).pack(), 2.0f * scale);
 
         // Label.
         text(toastFont, fs, item.text,
@@ -643,7 +659,7 @@ inline void drawToasts() {
         if (progress > 0.0f)
             dl->AddRectFilled(ImVec2(trackX, trackY),
                               ImVec2(trackX + trackW * progress, trackY + trackH),
-                              withAlpha(item.bar, 0.85f * alpha).pack(), 1.0f * scale);
+                              withAlpha(bar, 0.85f * alpha).pack(), 1.0f * scale);
 
         y += row + gap;
     }

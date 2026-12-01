@@ -12,28 +12,32 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Core (shared) -->
-    <ClCompile Include="core\main.cpp" />
-    <ClCompile Include="core\input.cpp" />
+    <ClCompile Include="core\app\main.cpp" />
+    <ClCompile Include="core\app\input.cpp" />
     <ClCompile Include="core\ui\menu.cpp">
       <ObjectFileName>$(IntDir)ui_menu.obj</ObjectFileName>
     </ClCompile>
-    <ClCompile Include="core\overlay.cpp" />
-    <ClCompile Include="core\gui_audio.cpp" />
-    <ClCompile Include="core\gui_config.cpp" />
-    <ClCompile Include="core\gui_fonts.cpp" />
-    <ClCompile Include="core\utilities.cpp" />
-    <ClCompile Include="core\log.cpp" />
-    <ClCompile Include="core\ini.cpp" />
-    <ClCompile Include="core\config.cpp" />
-    <ClCompile Include="core\t5_checksum.cpp" />
-    <ClCompile Include="core\sprx_compat.cpp" />
-    <ClCompile Include="core\gsc_scan.cpp" />
-    <ClCompile Include="core\inject.cpp" />
-    <ClCompile Include="core\session_info.cpp" />
-    <ClCompile Include="core\weapon.cpp" />
-    <ClCompile Include="core\lobby.cpp" />
-    <ClCompile Include="core\t7_control.cpp" />
-    <ClCompile Include="core\forcehost.cpp" />
+    <ClCompile Include="core\render\overlay.cpp" />
+    <ClCompile Include="core\render\gui_audio.cpp" />
+    <ClCompile Include="core\config\gui_config.cpp" />
+    <ClCompile Include="core\render\gui_fonts.cpp" />
+    <ClCompile Include="core\app\utilities.cpp" />
+    <ClCompile Include="core\app\thread_util.cpp" />
+    <ClCompile Include="core\app\scan.cpp" />
+    <ClCompile Include="core\log\log.cpp" />
+    <ClCompile Include="core\config\ini.cpp" />
+    <ClCompile Include="core\config\config.cpp" />
+    <ClCompile Include="core\re\t5_checksum.cpp" />
+    <ClCompile Include="core\re\sprx_compat.cpp" />
+    <ClCompile Include="core\re\gsc_scan.cpp" />
+    <ClCompile Include="core\app\inject.cpp" />
+    <ClCompile Include="core\session\session_info.cpp" />
+    <ClCompile Include="core\session\weapon.cpp" />
+    <ClCompile Include="core\session\lobby.cpp" />
+    <ClCompile Include="core\session\t6_boot.cpp" />
+    <ClCompile Include="core\session\t6_start.cpp" />
+    <ClCompile Include="games\t7\t7_control.cpp" />
+    <ClCompile Include="core\session\forcehost.cpp" />
     <!-- Detour engine (game-agnostic) -->
     <ClCompile Include="detour\detour.cpp" />
     <ClCompile Include="detour\hde64.c" />
@@ -66,36 +70,40 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Core (shared) -->
-    <ClInclude Include="core\definitions.hpp" />
-    <ClInclude Include="core\headers.hpp" />
-    <ClInclude Include="core\menu.hpp" />
+    <ClInclude Include="core\app\definitions.hpp" />
+    <ClInclude Include="core\app\headers.hpp" />
+    <ClInclude Include="core\app\menu.hpp" />
     <ClInclude Include="core\ui\menu.hpp" />
     <ClInclude Include="core\ui\options.hpp" />
-    <ClInclude Include="core\overlay.hpp" />
-    <ClInclude Include="core\game_memory.hpp" />
-    <ClInclude Include="core\gui_audio.hpp" />
-    <ClInclude Include="core\gui_config.hpp" />
-    <ClInclude Include="core\gui_fonts.hpp" />
-    <ClInclude Include="core\offsets.hpp" />
-    <ClInclude Include="core\utilities.hpp" />
-    <ClInclude Include="core\log.hpp" />
-    <ClInclude Include="core\build_info.hpp" />
-    <ClInclude Include="core\ini.h" />
-    <ClInclude Include="core\config.hpp" />
-    <ClInclude Include="core\t5_checksum.hpp" />
-    <ClInclude Include="core\t5_checksum_table.hpp" />
-    <ClInclude Include="core\sprx_compat.hpp" />
-    <ClInclude Include="core\gsc_scan.hpp" />
-    <ClInclude Include="core\inject.hpp" />
-    <ClInclude Include="core\session_info.hpp" />
-    <ClInclude Include="core\weapon.hpp" />
-    <ClInclude Include="core\lobby.hpp" />
-    <ClInclude Include="core\t7_control.hpp" />
-    <ClInclude Include="core\forcehost.hpp" />
-    <ClInclude Include="core\embedded_assets.hpp" />
+    <ClInclude Include="core\render\overlay.hpp" />
+    <ClInclude Include="core\app\game_memory.hpp" />
+    <ClInclude Include="core\render\gui_audio.hpp" />
+    <ClInclude Include="core\config\gui_config.hpp" />
+    <ClInclude Include="core\render\gui_fonts.hpp" />
+    <ClInclude Include="core\app\offsets.hpp" />
+    <ClInclude Include="core\app\utilities.hpp" />
+    <ClInclude Include="core\app\thread_util.hpp" />
+    <ClInclude Include="core\app\scan.hpp" />
+    <ClInclude Include="core\log\log.hpp" />
+    <ClInclude Include="core\app\build_info.hpp" />
+    <ClInclude Include="core\config\ini.h" />
+    <ClInclude Include="core\config\config.hpp" />
+    <ClInclude Include="core\re\t5_checksum.hpp" />
+    <ClInclude Include="core\re\t5_checksum_table.hpp" />
+    <ClInclude Include="core\re\sprx_compat.hpp" />
+    <ClInclude Include="core\re\gsc_scan.hpp" />
+    <ClInclude Include="core\app\inject.hpp" />
+    <ClInclude Include="core\session\session_info.hpp" />
+    <ClInclude Include="core\session\weapon.hpp" />
+    <ClInclude Include="core\session\lobby.hpp" />
+    <ClInclude Include="core\session\t6_boot.hpp" />
+    <ClInclude Include="core\session\t6_start.hpp" />
+    <ClInclude Include="games\t7\t7_control.hpp" />
+    <ClInclude Include="core\session\forcehost.hpp" />
+    <ClInclude Include="core\app\embedded_assets.hpp" />
     <!-- Detour engine -->
     <ClInclude Include="detour\detour.hpp" />
-    <ClInclude Include="detour\hde64.h" />
+    <ClInclude Include="detour\HDE64.h" />
     <ClInclude Include="detour\Table64.h" />
     <!-- Platform -->
     <ClInclude Include="platform\goldhen.h" />
@@ -115,8 +123,6 @@
     <ClInclude Include="compiler\t6\assembler.hpp" />
     <ClInclude Include="compiler\t6\compiler.hpp" />
     <ClInclude Include="compiler\t6\context.hpp" />
-    <ClInclude Include="compiler\t6\decompiler.hpp" />
-    <ClInclude Include="compiler\t6\disassembler.hpp" />
     <ClInclude Include="compiler\t6\lexer.hpp" />
     <ClInclude Include="compiler\t6\parser.hpp" />
     <ClInclude Include="compiler\t6\resolver.hpp" />
@@ -129,8 +135,6 @@
     <ClInclude Include="compiler\t6\misc\interfaces\assembler.hpp" />
     <ClInclude Include="compiler\t6\misc\interfaces\compiler.hpp" />
     <ClInclude Include="compiler\t6\misc\interfaces\context.hpp" />
-    <ClInclude Include="compiler\t6\misc\interfaces\decompiler.hpp" />
-    <ClInclude Include="compiler\t6\misc\interfaces\disassembler.hpp" />
     <ClInclude Include="compiler\t6\misc\interfaces\exception.hpp" />
     <ClInclude Include="compiler\utils\reader.hpp" />
     <ClInclude Include="compiler\utils\string.hpp" />
@@ -187,6 +191,7 @@
     <IgnoreImportLibrary>false</IgnoreImportLibrary>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ORBIS'">
+    <TargetExt>.prx</TargetExt>
     <IgnoreImportLibrary>false</IgnoreImportLibrary>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ORBIS'">
@@ -198,7 +203,7 @@
       <RuntimeTypeInfo>true</RuntimeTypeInfo>
       <OptimizationLevel>Levelz</OptimizationLevel>
       <CppLanguageStd>Cpp20</CppLanguageStd>
-      <AdditionalIncludeDirectories>$(ProjectDir)core;$(ProjectDir)detour;$(ProjectDir)platform;$(ProjectDir)games\t6;$(ProjectDir)games\t7;$(ProjectDir)games\t8;$(ProjectDir)games\t9;$(ProjectDir)games\iw7;$(ProjectDir)compiler;$(ProjectDir)vendor\liborbisrender\include;$(ProjectDir)vendor\liborbisrender;$(ProjectDir)vendor\liborbisutil\include;$(ProjectDir)vendor\liborbisutil;$(ProjectDir)vendor\minhook;$(ProjectDir)vendor\stub\Include;$(ProjectDir)vendor\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)core;$(ProjectDir)core\app;$(ProjectDir)core\config;$(ProjectDir)core\render;$(ProjectDir)core\re;$(ProjectDir)core\session;$(ProjectDir)core\t7;$(ProjectDir)core\log;$(ProjectDir)core\ui;$(ProjectDir)detour;$(ProjectDir)platform;$(ProjectDir)games\t6;$(ProjectDir)games\t7;$(ProjectDir)games\t8;$(ProjectDir)games\t9;$(ProjectDir)games\iw7;$(ProjectDir)compiler;$(ProjectDir)vendor\liborbisrender\include;$(ProjectDir)vendor\liborbisrender;$(ProjectDir)vendor\liborbisutil\include;$(ProjectDir)vendor\liborbisutil;$(ProjectDir)vendor\minhook;$(ProjectDir)vendor\stub\Include;$(ProjectDir)vendor\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>-frtti -Wall -Wextra %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
@@ -209,7 +214,7 @@
     </Link>
     <PreBuildEvent>
       <Command>:: Stamp version / git commit into the build. Never fails the build.
-$(PythonExe) "$(ProjectDir)tools\gen_build_info.py" "$(ProjectDir)core\build_info.hpp" $(Configuration)
+$(PythonExe) "$(ProjectDir)tools\gen_build_info.py" "$(ProjectDir)core\app\build_info.hpp" $(Configuration)
 if errorlevel 1 echo [DeadOps] build info unavailable - using committed defaults
 echo build stamp ready</Command>
     </PreBuildEvent>
@@ -230,7 +235,7 @@ if errorlevel 1 exit /b 1</Command>
       <CppExceptions>true</CppExceptions>
       <RuntimeTypeInfo>true</RuntimeTypeInfo>
       <CppLanguageStd>Cpp20</CppLanguageStd>
-      <AdditionalIncludeDirectories>$(ProjectDir)core;$(ProjectDir)detour;$(ProjectDir)platform;$(ProjectDir)games\t6;$(ProjectDir)games\t7;$(ProjectDir)games\t8;$(ProjectDir)games\t9;$(ProjectDir)games\iw7;$(ProjectDir)compiler;$(ProjectDir)vendor\liborbisrender\include;$(ProjectDir)vendor\liborbisrender;$(ProjectDir)vendor\liborbisutil\include;$(ProjectDir)vendor\liborbisutil;$(ProjectDir)vendor\minhook;$(ProjectDir)vendor\stub\Include;$(ProjectDir)vendor\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)core;$(ProjectDir)core\app;$(ProjectDir)core\config;$(ProjectDir)core\render;$(ProjectDir)core\re;$(ProjectDir)core\session;$(ProjectDir)core\t7;$(ProjectDir)core\log;$(ProjectDir)core\ui;$(ProjectDir)detour;$(ProjectDir)platform;$(ProjectDir)games\t6;$(ProjectDir)games\t7;$(ProjectDir)games\t8;$(ProjectDir)games\t9;$(ProjectDir)games\iw7;$(ProjectDir)compiler;$(ProjectDir)vendor\liborbisrender\include;$(ProjectDir)vendor\liborbisrender;$(ProjectDir)vendor\liborbisutil\include;$(ProjectDir)vendor\liborbisutil;$(ProjectDir)vendor\minhook;$(ProjectDir)vendor\stub\Include;$(ProjectDir)vendor\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>-frtti -Wall -Wextra %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
@@ -241,7 +246,7 @@ if errorlevel 1 exit /b 1</Command>
     </Link>
     <PreBuildEvent>
       <Command>:: Stamp version / git commit into the build. Never fails the build.
-$(PythonExe) "$(ProjectDir)tools\gen_build_info.py" "$(ProjectDir)core\build_info.hpp" $(Configuration)
+$(PythonExe) "$(ProjectDir)tools\gen_build_info.py" "$(ProjectDir)core\app\build_info.hpp" $(Configuration)
 if errorlevel 1 echo [DeadOps] build info unavailable - using committed defaults
 echo build stamp ready</Command>
     </PreBuildEvent>

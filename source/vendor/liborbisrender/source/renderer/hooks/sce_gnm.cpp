@@ -6,6 +6,8 @@ int render_context::sceGnmSubmitAndFlipCommandBuffers_h(uint32_t count, void* dc
 {
 	static bool s_loggedHook = false;
 	if (!s_loggedHook) { s_loggedHook = true; deadops_hook_log("flip hook: sceGnmSubmitAndFlipCommandBuffers"); }
+	// Only draw for the video-out handle we sigscanned, and only from the
+	// first hook that actually sees it (prevents double-draw/flicker).
 	if (flags & UnlockFps)
 		sceVideoOutSetFlipRate(video_out_handle, 0);
 

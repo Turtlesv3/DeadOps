@@ -65,7 +65,7 @@ These differences are **deliberate**; do not "restore" them:
 `config::init()` reads `/data/DeadOps/deadops.ini`. `overlay::overlayLoadConfig()`
 maps it into `OverlayConfig` / `guiStyle`. `config::reloadIfChanged()` is called
 from the render callback; overlay/gui values are re-applied there. Startup-only
-sections (`general`, `probe`, `sprx`, `overlay.info_ip`) require a plugin restart.
+sections (`general`, `probe`, `sprx`) require a plugin restart.
 Save is `overlay::saveConfig()` -> `config::save()` (atomic temp + rename).
 
 ## Rules

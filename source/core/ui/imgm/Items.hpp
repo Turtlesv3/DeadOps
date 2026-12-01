@@ -32,6 +32,7 @@ public:
 	virtual void Interaction() { }
 	virtual bool SideInteraction(int p_Value)
 	{
+		(void)p_Value;
 		return false;
 	}
 
@@ -115,6 +116,7 @@ public:
 
 	virtual bool SideInteraction(int p_Value)
 	{
+		if (m_NumItems <= 0) return true;
 		ValueAddClamp<int>(m_Value, p_Value, 0, m_NumItems - 1, m_Clamp);
 		return true;
 	}
@@ -124,8 +126,13 @@ public:
 	{
 		m_Value = p_Value;
 		m_NumItems = p_NumItems;
-		*m_Value = ImClamp(*m_Value, 0, m_NumItems);
-		m_Preview = p_Items[*m_Value];
+		if (m_NumItems > 0) {
+			*m_Value = ImClamp(*m_Value, 0, m_NumItems - 1);
+			m_Preview = p_Items[*m_Value];
+		} else {
+			*m_Value = 0;
+			m_Preview.clear();
+		}
 		m_Clamp = p_Clamp;
 	}
 
@@ -134,8 +141,13 @@ public:
 	{
 		m_Value = p_Value;
 		m_NumItems = static_cast<int>(p_Items.size());
-		*m_Value = ImClamp(*m_Value, 0, m_NumItems);
-		m_Preview = p_Items[*m_Value];
+		if (m_NumItems > 0) {
+			*m_Value = ImClamp(*m_Value, 0, m_NumItems - 1);
+			m_Preview = p_Items[*m_Value];
+		} else {
+			*m_Value = 0;
+			m_Preview.clear();
+		}
 		m_Clamp = p_Clamp;
 	}
 

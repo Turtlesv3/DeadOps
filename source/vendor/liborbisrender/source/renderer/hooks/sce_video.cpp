@@ -18,7 +18,7 @@ int render_context::sceVideoOutSubmitFlip_h(uint32_t videoOutHandle, uint32_t di
 	if (should_render_after_flip && (flags & StateDestroying) == 0)
 	{
 		if (user_callback)
-			user_callback((displayBufferIndex + 1) % get_target_count());
+			user_callback(displayBufferIndex % get_target_count());
 	}
 
 	stall();
@@ -28,7 +28,7 @@ int render_context::sceVideoOutSubmitFlip_h(uint32_t videoOutHandle, uint32_t di
 	if (!should_render_after_flip && (flags & StateDestroying) == 0)
 	{
 		if (user_callback)
-			user_callback((displayBufferIndex + 1) % get_target_count());
+			user_callback(displayBufferIndex % get_target_count());
 	}
 
 	if (render_context::dump_dcb)

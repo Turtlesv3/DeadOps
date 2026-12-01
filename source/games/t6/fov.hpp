@@ -30,8 +30,6 @@ bool set(float value);
 void lock(float value);
 // Re-apply the locked value (call every frame). No-op if not locked.
 void enforce();
-// True if an FOV value is currently being enforced.
-bool isLocked();
 // Release the lock (game controls FOV again).
 void unlock();
 

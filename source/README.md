@@ -18,6 +18,7 @@ GSC menu tree. Read this before changing anything that runs on the console.
 | `core/utilities.cpp` | logging, diagnostics, small helpers |
 | `games/t6/console.cpp` | T6 command executor and session commands |
 | `games/t7/t7_spt.cpp` | T7 ScriptParseTree slot injection |
+| `games/t7/t7_control.cpp` | T7 host/start/FOV console controls |
 | `games/t8/t8_xasset.cpp` | T8 XAsset pool injection |
 | `games/t9/t9_xasset.cpp`, `t9_statprobe.cpp` | T9 XAsset pool + optional probe |
 | `games/iw7/iw7_spt.cpp` | IW7 script-zone injection |
@@ -38,7 +39,7 @@ GSC menu tree. Read this before changing anything that runs on the console.
 - Offsets: values live only in `core/offsets.hpp`. Version-specific values
   must be overridden via `deadops.ini`; never add a raw hex literal to logic.
 - Menu state: `deadops_ui` is mutated on the render thread. The pad hook
-  only queues atomic input edges; `consumeInput()` applies them under
+  only queues atomic input edges; `imgm::pumpMenuInput()` applies them under
   `g_uiStateLock` at draw entry. `configOptionAdjustUnlocked()` is for callers
   already holding that lock.
 

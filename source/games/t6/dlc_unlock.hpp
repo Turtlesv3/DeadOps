@@ -17,7 +17,4 @@ bool init();
 // Remove all detours.
 void shutdown();
 
-// True if any entitlement hook is currently installed.
-bool active();
-
 } // namespace dlcunlock

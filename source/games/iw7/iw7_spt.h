@@ -42,7 +42,6 @@ const ConfigScript* get(int index);
 void logStatus();
 
 // Re-apply the injected asset fields (called every frame from the pad hook).
-void reapplyAsset();
 bool apply(int index, char* out_status, size_t cap);
 bool unapply(int index);
 // True if this config script is currently injected (by hash), so the menu can
@@ -55,18 +54,12 @@ bool isApplied(int index);
 void applyUnlockAllItems(bool enable);
 bool unlockAllItemsActive();
 // Apply FOV from the saved ini value once at map load (raw write + dvar set).
-void applyFovFromConfig(int value);
 // Read the live cg_fov value; true lock that snaps back to target when drifted.
-bool getCurrentFov(float* out);
-bool enforceFov(int target);
 void setDesiredFov(int v);
 // Menu-independent in-game detection via the "mapname" dvar. Returns true when
 // a real map (cp_*/mp_*) is loaded; false in the frontend/pregame.
-bool isInGame();
 // True once a ZM/MP precache has been substituted this session (a map is loaded).
-bool isMapLoaded();
 // Apply the configured FOV directly to the live dvar (call only when in-game).
-void applyFovNow(int value);
 
 // Low-level: swap the buffer/length fields of the SPT entry whose name hash
 // matches `hash`. Preserves the CRC word at buffer+8 like T7 does.

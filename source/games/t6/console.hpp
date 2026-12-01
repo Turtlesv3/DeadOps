@@ -24,10 +24,8 @@ bool iw7UnlockLoot();
 bool iw7GetFov(float* out);
 bool iw7SetFov(float value);
 // True lock using the same proven address resolution as the slider: returns
-// true only when it actually had to change FOV. iw7IsInGame uses the mapname
-// dvar (0x3E9A6E8) via the same resolution.
+// true only when it actually had to change FOV.
 bool iw7EnforceFov(float target);
-bool iw7IsInGame();
 
 // Execute every non-empty line of /data/DeadOps/cmd.txt.
 // Returns number of commands executed, or -1 if the file is missing.
@@ -37,11 +35,6 @@ int runFile();
 // available() — features are no-ops otherwise.
 int featureCount();
 const char* featureName(int i);
-// Non-null when i starts a Tools section (SESSION / STATS / UTILITIES / CUSTOM).
-const char* featureSection(int i);
 bool runFeature(int i);
-
-// Last executor status message.
-void lastMessage(char* out, int cap);
 
 } // namespace console

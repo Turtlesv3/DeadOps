@@ -1,17 +1,19 @@
 #include "menu.hpp"
 #include "options.hpp"
 
-#include "../menu.hpp"
-#include "../overlay.hpp"
+#include "../app/menu.hpp"
+#include "../render/overlay.hpp"
 #include "../../games/t6/console.hpp"
-#include "../utilities.hpp"
-#include "../log.hpp"
-#include "../definitions.hpp"
-#include "../config.hpp"
-#include "../forcehost.hpp"
-#include "../t7_control.hpp"
-#include "../weapon.hpp"
-#include "../lobby.hpp"
+#include "../app/utilities.hpp"
+#include "../log/log.hpp"
+#include "../app/definitions.hpp"
+#include "../config/config.hpp"
+#include "../config/gui_config.hpp"
+#include "../../games/t6/fov.hpp"
+#include "../session/forcehost.hpp"
+#include "../../games/t7/t7_control.hpp"
+#include "../session/weapon.hpp"
+#include "../session/lobby.hpp"
 #include "../../platform/goldhen.h"
 
 #include <array>
@@ -85,11 +87,43 @@ public:
         bool* v = overlay::configOptionTogglePtr(m_index);
         if (!v) return;
         *v = !*v;
+        if (m_index == overlay::CFG_FOVLOCK) {
+            overlay::g_lockFovTarget = overlay::g_cfg.fov;
+            if (*v) fov::lock((float)overlay::g_cfg.fov);
+            else fov::unlock();
+        } else if (m_index == overlay::CFG_ENABLED) {
+            overlay::g_wantVisible = *v;
+            deadops_ui::setOpen(*v);
+        }
         overlay::configOptionToggleSet(m_index, *v);
         overlay::saveConfig();
     }
 private:
     int m_index;
+};
+
+class DefaultModeOption : public NumberOption<int> {
+public:
+    static int& value() {
+        static int v = config::integer("overlay", "default_mode", 0);
+        return v;
+    }
+    DefaultModeOption()
+        : NumberOption<int>("Default mode", "Auto-load mode at boot (SP/ZM/MP).",
+                            value(), 0, 2, 1) {}
+    std::string valueText() const override {
+        static const char* const k[] = { "SP menu", "Zombies", "Multiplayer" };
+        const int v = value();
+        return k[(v < 0 || v > 2) ? 0 : v];
+    }
+    // Number rows are drawn from the raw value; Vector rows use valueText().
+    eOptionTypes type() const override { return eOptionTypes::Vector; }
+    void action(eActionType t) override {
+        NumberOption<int>::action(t);
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%d", value());
+        config::set("overlay", "default_mode", buf);
+    }
 };
 
 void buildConfig(submenu& menu) {
@@ -110,23 +144,27 @@ void buildConfig(submenu& menu) {
         overlay::configOptionName(r.cfg, name, sizeof(name));
         menu.add<ConfigOption>(name, r.cfg);
     }
+    if (isT6()) {
+        menu.add<BreakOption>("BOOT");
+        menu.add<DefaultModeOption>();
+    }
     menu.add<BreakOption>("STYLE");
     menu.add<SubmenuOption>("Customize", &g_style);
     menu.add<SubmenuOption>("Colors", &g_colors);
     menu.add<BreakOption>("FILE");
     menu.add<Option>("Save config", "Write deadops.ini.", [] {
         bool ok = overlay::saveConfig();
-        toast(ok ? "Config saved" : "Config save failed", ok ? toastGood() : toastBad(), 2.0f);
+        toast(ok ? "Config saved" : "Config save failed", ok ? 1 : 2, 2.0f);
     });
     menu.add<Option>("Write bug report", "Write /data/DeadOps/bugreport.txt.", [] {
         bool ok = deadops::log::writeBugReport();
-        toast(ok ? "Bug report written" : "Bug report failed", ok ? toastGood() : toastBad(), 2.0f);
+        toast(ok ? "Bug report written" : "Bug report failed", ok ? 1 : 2, 2.0f);
     });
     menu.add<Option>("Reset to defaults", "Restore defaults.", [] {
         overlay::configResetUnlocked();
         overlay::saveConfig();
         g_rebuildPending = true;
-        toast("Defaults restored", toastInfo(), 2.0f);
+        toast("Defaults restored", 0, 2.0f);
     });
 }
 
@@ -143,7 +181,7 @@ void buildGuiStyle(submenu& menu) {
         [] { g_rebuildPending = true; });
     menu.add<NumberOption<float>>("Subtitle size", s.subtitleSize, 0.01f, 0.30f, 0.005f, true, false,
         [] { g_rebuildPending = true; });
-    menu.add<NumberOption<float>>("Row height", s.optionSize, 0.01f, 0.05f, 0.002f, true, false,
+    menu.add<NumberOption<float>>("Row height", s.optionSize, 0.01f, 0.20f, 0.002f, true, false,
         [] { g_rebuildPending = true; });
     menu.add<NumberOption<float>>("Footer size", s.footerSize, 0.01f, 0.30f, 0.005f, true, false,
         [] { g_rebuildPending = true; });
@@ -181,7 +219,7 @@ void buildColors(submenu& menu) {
     menu.add<ColorChannelOption>("Alpha", [] { return (int)deadops_ui::g_colorSlot; }, 3);
     menu.add<SaveColorsOption>([] {
         bool ok = overlay::saveConfig();
-        toast(ok ? "Colours saved" : "Colour save failed", ok ? toastGood() : toastBad(), 2.0f);
+        toast(ok ? "Colours saved" : "Colour save failed", ok ? 1 : 2, 2.0f);
     });
 }
 
@@ -357,8 +395,14 @@ public:
                 console::exec("set xblive_privatematch 1\n");
                 console::exec("xstartprivateparty\n");
             }
-            snprintf(cmd, sizeof(cmd), "set g_gametype %s\n", gametype());
+            // The engine's own map-change path issues `g_gametype %s; map %s`.
+            // `set g_gametype` only touches the local dvar and leaves client
+            // session fields stale -> EXE_CLIENT_FIELD_MISMATCH on map load.
+            snprintf(cmd, sizeof(cmd), "g_gametype %s\n", gametype());
             console::exec(cmd);
+            // `map <name> 1 1` is only valid from the engine's own party-setup
+            // path (sub_55C050). Raw Cbuf use crashes the lobby and freezes an
+            // active match, so the proven bare form stays here.
             snprintf(cmd, sizeof(cmd), "map %s\n", m_maps[m_index].code);
             console::exec(cmd);
         }
@@ -384,7 +428,7 @@ public:
     void action(eActionType type) override {
         if (type == eActionType::Enter) {
             forcehost::requestToggle();
-            toast("Force host request sent", toastInfo(), 2.0f);
+            toast("Force host request sent", 0, 2.0f);
         }
     }
 };
@@ -420,12 +464,14 @@ public:
 
 class T7ForceHostOption : public Option {
 public:
-    T7ForceHostOption() : Option("Force host", "Apply BO3 host-mode dvars.") {}
+    T7ForceHostOption() : Option("Force host", "Toggle BO3 host-mode dvars.") {}
+    std::string valueText() const override { return t7_control::hostActive() ? "ON" : "OFF"; }
     void action(eActionType t) override {
         if (t != eActionType::Enter) return;
         const bool ok = t7_control::forceHost();
-        toast(ok ? "Host mode applied" : "Host mode failed",
-              ok ? toastGood() : toastBad(), 2.0f);
+        toast(ok ? (t7_control::hostActive() ? "Host mode ON" : "Host mode OFF")
+                  : "Host mode failed",
+              ok ? 1 : 2, 2.0f);
     }
 };
 
@@ -436,7 +482,7 @@ public:
         if (t != eActionType::Enter) return;
         const bool ok = t7_control::forceStart();
         toast(ok ? "Start queued" : "Start failed",
-              ok ? toastGood() : toastBad(), 2.0f);
+              ok ? 1 : 2, 2.0f);
     }
 };
 
@@ -447,7 +493,9 @@ void buildSession(submenu& menu) {
     }
     static const char* const sessionOnly[] = {
         "EXIT: disconnect", "Restart round (fast)",
-        "Restart map", "Start private party",
+        "Restart map", "Force start",
+        "Load multiplayer", "Load zombies",
+        "Start private party",
         "DISCONNECT (leave game)", "Fast restart round"
     };
     const int count = console::featureCount();

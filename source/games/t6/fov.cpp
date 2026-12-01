@@ -1,13 +1,16 @@
 #include "fov.hpp"
+#include "../../core/app/thread_util.hpp"
 #include "goldhen.h"
 #include "definitions.hpp"
 #include <string.h>
 #include <atomic>
+#include <mutex>
 #include <kernel.h>
 
 namespace fov {
 
-static std::atomic<uint64_t> g_dvar{0};      // resolved address of the cg_fov dvar struct
+static std::atomic<uint64_t> g_dvar{0};
+static std::mutex g_resolveMutex;      // resolved address of the cg_fov dvar struct
 static std::atomic<bool> g_resolving{false};
 static std::atomic<bool> g_stop{false};
 static ScePthread g_resolveThread{};
@@ -140,6 +143,7 @@ static void* resolveThread(void*) {
 // Called from the render thread. The full memory scan must not run there, so
 // resolve on a worker and publish the result through the atomic dvar address.
 void retry() {
+    std::lock_guard<std::mutex> lock(g_resolveMutex);
     if (g_dvar.load() || !g_base || g_resolving.load()) return;
     if (g_attempts > 60) return; // stop after ~1 minute of attempts
     ++g_attempts;
@@ -151,8 +155,7 @@ void retry() {
         g_resolveRunning.store(false);
     }
     if (g_resolving.exchange(true)) return;
-    if (scePthreadCreate(&g_resolveThread, nullptr, resolveThread, nullptr,
-                         "FOV Resolve") != 0) {
+    if (!thread_util::spawn(&g_resolveThread, resolveThread, nullptr, "FOV Resolve")) {
         g_resolving.store(false);
         return;
     }
@@ -160,6 +163,7 @@ void retry() {
 }
 
 void shutdown() {
+    std::lock_guard<std::mutex> lock(g_resolveMutex);
     g_stop.store(true, std::memory_order_release);
     if (g_resolveRunning.load()) {
         scePthreadJoin(g_resolveThread, nullptr);
@@ -206,7 +210,6 @@ void enforce() {
     gh_write(&locked, dvar + DVAR_VALUE_OFFSET, 4);
 }
 
-bool isLocked() { return g_locked.load(); }
 void unlock() { g_locked.store(false); g_desiredLock.store(false); }
 
 bool available() { return g_dvar.load() != 0; }

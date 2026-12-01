@@ -96,14 +96,15 @@ Root submenus:
 
 Everything lives in one file, `/data/DeadOps/deadops.ini`, created on first
 boot with the defaults filled in. Overlay and GUI edits are picked up live.
-Startup-only keys (`general`, `probe`, `sprx`, `overlay.info_ip`) need a plugin
-restart. Use Save config in Config to write the menu state back.
+Startup-only sections (`general`, `probe`, `sprx`) need a plugin restart.
+Use Save config in Config to write the menu state back.
 
 - Config rows: Field of view, FOV lock, T7 delay, Open bind, Overlay enabled
   and Info overlay. Font size, font face and opacity live under Customize.
 - Config -> Customize: header/subtitle/row/footer/description sizes,
   panel X/Y/width, padding, scroll speed, opacity and font face/size.
-  The base has three font faces; break and description text use the body face.
+  The base renderer loads three embedded faces at fixed sizes; the menu uses
+  the primary face, and break/description text use the body face.
 - Inline colour tokens work in any menu label: `{RRGGBB}` or `{RRGGBBAA}` in
   a script name, toast or menu row switches that segment to that colour, e.g.
   `Boss {FF0000}alive{FFFFFF}`.
@@ -131,13 +132,13 @@ msbuild source\DeadOps.sln /t:Rebuild /p:Configuration=Release /p:Platform=ORBIS
 
 - `build_vendor.bat` builds `liborbisrender.a`, `liborbisutil.a` and
   `libMinhook.a` from the vendored projects into `source\vendor\lib`.
-  No prebuilt link libraries are tracked in git.
+  Those build outputs are not tracked; the SDK-generated stubs below are.
 - `{fmt}` is header-only (`FMT_HEADER_ONLY`) through `vendor/include/fmt`;
   there is no `fmtlib.a` to build or ship.
 - SDK-generated link stubs under `source/vendor/lib` are tracked because they
   have no build project here.
 - If you change the font, textures or sounds, regenerate
-  `source/core/embedded_assets.hpp` with
+  `source/core/app/embedded_assets.hpp` with
   `python source\tools\gen_embedded_assets.py` before rebuilding.
 - The post-build step signs `DeadOps.prx` into `DeadOps.sprx`.
 - Optional upload: copy `source/tools/upload_local.conf.example` to

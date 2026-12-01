@@ -1818,6 +1818,7 @@ namespace xsk { namespace arc { namespace t6 {
 
     // Error handling.
     int yynerrs_ = 0;
+    (void)yynerrs_;
     int yyerrstatus_ = 0;
 
     /// The lookahead symbol.

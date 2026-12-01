@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <stdio.h>
 #include <stdlib.h>
 #include <kernel.h>
@@ -84,7 +85,7 @@ public:
 
 	bool wait();
 
-	SceKernelEqueue equeue;
+	SceKernelEqueue equeue = nullptr;
 	std::string name;
 };
 
@@ -105,7 +106,7 @@ public:
 
 	static texture create_texture(const std::string& file, bool should_use_cache = false);
 
-	static const int get_target_count();
+	static int get_target_count();
 	static bool is_target_srgb();
 	static bool is_initialized();
 
@@ -192,7 +193,7 @@ private:
 	inline static std::vector<texture> textures;
 
 	inline static bool dump_dcb;
-	inline static bool dcb_frame_ready = false;
+	inline static std::atomic<bool> dcb_frame_ready{false};
 
 	// detours...
 	inline static liborbisutil::hook::manager detour_manager;

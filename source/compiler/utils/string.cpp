@@ -6,6 +6,8 @@
 #include "stdinc.hpp"
 #include "string.hpp"
 
+#include <cctype>
+
 namespace xsk::utils
 {
 
@@ -27,7 +29,7 @@ auto string::hex_to_dec(char const* str) -> std::string
 auto string::iequals(std::string const& a, std::string const& b) -> bool
 {
     return (a.size() == b.size()) && std::equal(a.begin(), a.end(), b.begin(), b.end(),
-        [](char a, char b)
+        [](unsigned char a, unsigned char b)
         {
             return std::tolower(a) == std::tolower(b);
         });
@@ -35,12 +37,14 @@ auto string::iequals(std::string const& a, std::string const& b) -> bool
 
 auto string::is_number(std::string const& s) -> bool
 {
-    return !s.empty() && std::all_of(s.begin(), s.end(), isdigit);
+    return !s.empty() && std::all_of(s.begin(), s.end(),
+        [](unsigned char c) { return std::isdigit(c) != 0; });
 }
 
 auto string::is_hex_number(std::string const& s) -> bool
 {
-    return !s.empty() && std::all_of(s.begin(), s.end(), isxdigit);
+    return !s.empty() && std::all_of(s.begin(), s.end(),
+        [](unsigned char c) { return std::isxdigit(c) != 0; });
 }
 
 auto string::to_lower(std::string const& input) -> std::string
@@ -178,7 +182,8 @@ auto string::quote(std::string const& s, bool single) -> std::string
 
 auto string::unquote(std::string const& s) -> std::string
 {
-    if (s.at(0) == '\'' || s.at(0) == '\"')
+    if (s.empty()) return s;
+    if (s.front() == '\'' || s.front() == '\"')
         return s.substr(1, s.size() - 2);
 
     return s;
@@ -260,11 +265,11 @@ auto string::float_string(float value, bool toint) -> std::string
             p_exp.push_back(str[i++]);
 
         auto offset = usize{ std::stoul(p_exp) };
+        usize zeros = (flags & exp_neg)
+            ? (offset > 0 ? offset - 1 : 0)
+            : offset;
 
-        if ((flags & exp_neg))
-            offset -= p_int.size();
-
-        while (offset--)
+        while (zeros--)
         {
             if ((flags & exp_neg))
                 p_int.insert(p_int.begin(), '0');
@@ -292,10 +297,16 @@ auto string::float_string(float value, bool toint) -> std::string
             p_exp.push_back(str[i++]);
 
         auto offset = usize{ std::stoul(p_exp) };
+        usize zeros = 0;
 
-        offset -= (flags & exp_neg) ? p_int.size() : p_dec.size();
+        if (flags & exp_neg)
+            zeros = offset > 0 ? offset - 1 : 0;
+        else if (offset < p_dec.size())
+            p_dec.resize(offset);
+        else
+            zeros = offset - p_dec.size();
 
-        while (offset--)
+        while (zeros--)
         {
             if (flags & exp_neg)
                 p_int.insert(p_int.begin(), '0');

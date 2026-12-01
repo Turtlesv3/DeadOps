@@ -7,6 +7,7 @@
 
 #include "menu.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -48,19 +49,21 @@ struct soundData {
 };
 
 // Six named UI sounds (interface.h:168-175).
-inline soundData g_openSound{true, "SELECT"};
-inline soundData g_close{true, "BACK"};
+inline soundData g_openSound{true, "OPEN"};
+inline soundData g_close{true, "CLOSE"};
 inline soundData g_left{true, "NAV_LEFT_RIGHT"};
 inline soundData g_right{true, "NAV_LEFT_RIGHT"};
 inline soundData g_up{true, "NAV_UP_DOWN"};
 inline soundData g_down{true, "NAV_UP_DOWN"};
 
 // Replaceable audio sink. Default is a no-op until an ORBIS backend is bound.
-inline void (*g_soundSink)(const soundData&) = nullptr;
+inline std::atomic<void (*)(const soundData&)> g_soundSink{nullptr};
 
 namespace sounds {
 inline void queue(const soundData& sound) {
-    if (sound.m_active && g_soundSink) g_soundSink(sound);
+    if (!sound.m_active) return;
+    auto sink = g_soundSink.load(std::memory_order_acquire);
+    if (sink) sink(sound);
 }
 } // namespace sounds
 
@@ -124,11 +127,12 @@ public:
         bool run = false;
         if (type == eActionType::Left) run = decrement();
         else if (type == eActionType::Right) run = increment();
-        else if (type == eActionType::Enter && m_enableEdit && deadops_ui::g_numberEditHook) {
-            float v = (float)m_value;
-            if (!deadops_ui::g_numberEditHook(v, (float)m_min, (float)m_max))
-                v = (float)m_value + (float)m_step;
-            if (!math::are_numbers_equal((T)v, m_value)) { m_value = (T)v; run = true; }
+        else if (type == eActionType::Enter && m_enableEdit) {
+            deadops_ui::numeditBegin((double)m_value, (double)m_min, (double)m_max,
+                [this](double v) {
+                    m_value = (T)v;
+                    if (m_onChange) invoke();
+                });
         }
         if (run && m_onChange) invoke();
         baseOption::action(type);
@@ -201,14 +205,14 @@ public:
     void action(eActionType type) override {
         if (type == eActionType::Left) overlay::configOptionAdjustUnlocked(m_index, -1);
         else if (type == eActionType::Right) overlay::configOptionAdjustUnlocked(m_index, 1);
-        else if (type == eActionType::Enter && deadops_ui::g_numberEditHook) {
+        else if (type == eActionType::Enter) {
             overlay::ConfigSlider s{};
-            if (overlay::configOptionSliderUnlocked(m_index, &s)) {
-                float v = s.value;
-                if (!deadops_ui::g_numberEditHook(v, s.min, s.max))
-                    v = s.value + (s.max > s.min ? (s.max - s.min) / 100.0f : 1.0f);
-                overlay::configOptionSetValueUnlocked(m_index, v);
-            } else return;
+            if (!overlay::configOptionSliderUnlocked(m_index, &s)) return;
+            deadops_ui::numeditBegin(s.value, s.min, s.max,
+                [index = m_index](double v) {
+                    overlay::configOptionSetValueUnlocked(index, (float)v);
+                    deadops_ui::g_rebuildPending = true;
+                });
         } else return;
         deadops_ui::g_rebuildPending = true;
     }
@@ -253,21 +257,22 @@ public:
     }
 
     void action(eActionType type) override {
+        auto apply = [this](int value) {
+            value = std::clamp(value, 0, 255);
+            const int slot = m_role();
+            uint32_t packed = deadops_ui::g_guiStyle.palette[slot];
+            const uint32_t mask = 0xFFu << (m_channel * 8);
+            packed = (packed & ~mask) | ((uint32_t)value << (m_channel * 8));
+            deadops_ui::setPaletteColor((deadops_ui::ColorRole)slot,
+                                        deadops_ui::unpackColor(packed));
+        };
         int next = channelValue();
-        if (type == eActionType::Left) next -= 8;
-        else if (type == eActionType::Right) next += 8;
-        else if (type == eActionType::Enter && deadops_ui::g_numberEditHook) {
-            float v = (float)next;
-            if (!deadops_ui::g_numberEditHook(v, 0.0f, 255.0f)) v = (float)next + 8.0f;
-            next = (int)v;
-        } else return;
-        next = std::clamp(next, 0, 255);
-        const int slot = m_role();
-        uint32_t packed = deadops_ui::g_guiStyle.palette[slot];
-        const uint32_t mask = 0xFFu << (m_channel * 8);
-        packed = (packed & ~mask) | ((uint32_t)next << (m_channel * 8));
-        deadops_ui::setPaletteColor((deadops_ui::ColorRole)slot,
-                                    deadops_ui::unpackColor(packed));
+        if (type == eActionType::Left) apply(next - 8);
+        else if (type == eActionType::Right) apply(next + 8);
+        else if (type == eActionType::Enter) {
+            deadops_ui::numeditBegin((double)next, 0.0, 255.0,
+                [apply](double v) { apply((int)v); });
+        }
     }
     eOptionTypes type() const override { return eOptionTypes::Number; }
 private:

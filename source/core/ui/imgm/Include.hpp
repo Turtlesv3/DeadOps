@@ -520,6 +520,7 @@ public:
 		ImU32 ItemSelected			= IM_COL32(160, 0, 0, 180);
 		ImU32 Separator				= IM_COL32(160, 0, 0, 255);
 		ImU32 Primary				= IM_COL32(140, 0, 0, 255);
+		ImU32 SliderTrack			= IM_COL32(40, 40, 40, 255);
 		ImU32 Description			= IM_COL32(0, 0, 0, 200);
 
 		ImU32 Header_Text			= IM_COL32(255, 255, 255, 255);
@@ -971,7 +972,7 @@ public:
 					: vTextSize.y + Padding * 2.f;
 
 				m_DrawList->AddRectFilled(m_DrawPos, m_DrawPos + ImVec2(m_FrameWidth, fDescriptionHeight), Color.Description);
-				m_DrawList->AddLine(m_DrawPos, m_DrawPos + ImVec2(m_FrameWidth, 0.f), Color.Primary, 3.f);
+				m_DrawList->AddLine(m_DrawPos, m_DrawPos + ImVec2(m_FrameWidth, 0.f), Color.SliderTrack, 3.f);
 
 				ImVec2 vTextPos(m_DrawPos + ImVec2(Padding, floorf((fDescriptionHeight - vTextSize.y) * 0.5f)));
 				m_ItemDescription.Draw(m_DrawList, Font.Primary, descFont, vTextPos, nullptr, Color.Description_Text);

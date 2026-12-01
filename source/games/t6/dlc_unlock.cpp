@@ -157,4 +157,3 @@ void dlcunlock::shutdown() {
     g_installed = false;
 }
 
-bool dlcunlock::active() { return g_installed; }

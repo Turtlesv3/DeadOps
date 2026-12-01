@@ -460,17 +460,6 @@ static void installStaged(uint64_t header) {
 }
 
 // ---- public API -----------------------------------------------------------
-uint64_t t9::hashString(const char* text) {
-    uint64_t h=0xCBF29CE484222325ULL;
-    if (!text) return 0;
-    for (const unsigned char* p=(const unsigned char*)text; *p; ++p) {
-        char c=(char)*p;
-        if (c>='A'&&c<='Z') c+='a'-'A';
-        if (c=='\\') c='/';
-        h^=(uint64_t)c; h*=0x100000001B3ULL;
-    }
-    return h & 0x7FFFFFFFFFFFFFFFULL; // 63-bit FNV-1a, as used by the game
-}
 
 // Re-read config + rescan the mode folders into g_scripts. Used by both init()
 // and reloadConfig() so a GUI refresh picks up new/changed .gscc files.
@@ -540,7 +529,6 @@ bool t9::init(uint64_t base) {
     return true;
 }
 
-bool t9::isReady() { return g_ready; }
 void t9::logStatus() {
     dbgPrint("[T9] ready=%d staged=%d installed=0x%llX scripts=%d",
              g_ready?1:0, g_staged?1:0, (unsigned long long)g_installed, g_scriptCount);

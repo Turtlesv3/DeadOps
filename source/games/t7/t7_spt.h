@@ -18,6 +18,18 @@ bool detect(uintptr_t base, size_t size);
 
 bool isReady();
 
+// Staged script consumed only by the T7 asset hook.
+bool stagedBuffer(const void** data, size_t* len);
+
+// The asset hook calls this when the engine asks for the target script.
+// Before that happens the script has not been parsed, so a direct slot write
+// is safe (the reference injector's lobby path).
+void noteAssetRequest();
+bool assetRequested();
+
+// Safely retire a buffer handed to the engine by the asset hook.
+void retireAssetBuffer(char* p);
+
 // Called every frame from the pad hook: silently re-resolves the slot until
 // the game has populated it, so no startup "not populated" warning is needed.
 void tick();

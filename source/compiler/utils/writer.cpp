@@ -6,18 +6,23 @@
 #include "stdinc.hpp"
 #include "writer.hpp"
 
+#include <cstring>
+#include <new>
+
 namespace xsk::utils
 {
 
 writer::writer(bool swap) : size_{ 0x100000 }, pos_{ 0 }, swap_{ swap }
 {
     data_ = reinterpret_cast<u8*>(std::malloc(size_));
+    if (!data_) throw std::bad_alloc();
     std::memset(data_, 0, size_);
 }
 
 writer::writer(u32 size, bool swap) : size_{ size }, pos_{ 0 }, swap_{ swap }
 {
     data_ = reinterpret_cast<u8*>(std::malloc(size_));
+    if (!data_) throw std::bad_alloc();
     std::memset(data_, 0, size_);
 }
 
@@ -205,10 +210,11 @@ auto writer::write_string(std::string const& data) -> void
 
 auto writer::write_cstr(std::string const& data) -> void
 {
-    if (pos_ + data.size() >= size_)
+    if (data.size() >= size_ || pos_ > size_ - 1 - data.size())
         throw std::runtime_error("writer: out of bounds");
 
     std::memcpy(reinterpret_cast<void*>(data_ + pos_), data.data(), data.size());
+    data_[pos_ + data.size()] = 0;
     pos_ += static_cast<u32>(data.size() + 1);
 }
 
@@ -219,7 +225,7 @@ auto writer::is_avail() -> bool
 
 auto writer::seek(u32 size) -> void
 {
-    if (pos_ + size <= size_) pos_ += size;
+    if (pos_ <= size_ && size <= size_ - pos_) pos_ += size;
 }
 
 auto writer::seek_neg(u32 size) -> void
@@ -229,10 +235,15 @@ auto writer::seek_neg(u32 size) -> void
 
 auto writer::align(u32 size) -> u32
 {
+    if (size == 0) return 0;
+
     auto pos = pos_;
+    u32 aligned = size_;
+    if (size - 1 <= size_ && pos_ <= size_ - (size - 1))
+        aligned = (pos_ + size - 1) & ~(size - 1);
+    if (aligned > size_) aligned = size_;
 
-    pos_ = (pos_ + (size - 1)) & ~(size - 1);
-
+    pos_ = aligned;
     return pos_ - pos;
 }
 
@@ -253,7 +264,7 @@ auto writer::pos() -> u32
 
 auto writer::pos(u32 pos) -> void
 {
-    if (pos >= 0 && pos <= size_)
+    if (pos <= size_)
     {
         pos_ = pos;
     }

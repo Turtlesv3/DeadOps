@@ -37,6 +37,7 @@ const constexpr liborbisutil::memory::pattern<9> video_out_handle_sig{
 
 void* allocMem(size_t size, void* userData)
 {
+	(void)userData;
 	auto onion_allocator = render_context::get_onion_allocator();
 	if(onion_allocator)
 		return render_context::get_onion_allocator()->allocate(size, 8, "");
@@ -45,6 +46,7 @@ void* allocMem(size_t size, void* userData)
 }
 void freeMem(void* ptr, void* userData)
 {
+	(void)userData;
 	auto onion_allocator = render_context::get_onion_allocator();
 	if (onion_allocator)
 		render_context::get_onion_allocator()->free(ptr);
@@ -70,7 +72,9 @@ void eqevent::create(const std::string& name)
 
 void eqevent::release()
 {
+	if (!equeue) return;
 	sceKernelDeleteEqueue(equeue);
+	equeue = nullptr;
 }
 
 bool eqevent::wait()
@@ -92,18 +96,39 @@ bool render_context::create(uint32_t flags, std::function<void(int)> user_callba
 
 	render_context::flags = flags;
 	render_context::user_callback = user_callback;
+
+	bool imguiCreated = false;
+	auto fail = [&]() -> bool {
+		if (flags & StateRunning) { release(); return false; }
+		if (imguiCreated) {
+			ImGui_ImplGnm_Shutdown();
+			ImGui_ImplOrbis_Shutdown();
+			ImGui::DestroyContext();
+		}
+		release_hooks();
+		clear_submits();
+		release_device();
+		release_render_targets();
+		release_event_queue();
+		release_contexts();
+		release_garlic_allocator();
+		release_onion_allocator();
+		render_context::flags = 0;
+		return false;
+	};
+
 	RC_LOG("create: making garlic allocator");
 	if (!create_garlic_allocator((25u*1024u*1024u)))
 	{
 		RC_LOG("FAIL: create_garlic_allocator");
-		return false;
+		return fail();
 	}
 
 	RC_LOG("create: making onion allocator");
 	if (!create_onion_allocator((25u*1024u*1024u)))
 	{
 		RC_LOG("FAIL: create_onion_allocator");
-		return false;
+		return fail();
 	}
 	RC_LOG("create: allocators OK");
 
@@ -115,7 +140,7 @@ bool render_context::create(uint32_t flags, std::function<void(int)> user_callba
 	RC_LOG("create: debug ctx ready");
 
 	release_label = reinterpret_cast<volatile uint64_t*>(garlic_memory_allocator->allocate(sizeof(uint64_t), 8, "release label"));
-	if (!release_label) { RC_LOG("FAIL: release_label allocate"); return false; }
+	if (!release_label) { RC_LOG("FAIL: release_label allocate"); return fail(); }
 	*release_label = label_active;
 	RC_LOG("create: release label OK");
 
@@ -125,7 +150,7 @@ bool render_context::create(uint32_t flags, std::function<void(int)> user_callba
 	{
 		LOG_ERROR("failed to find sceVideoOutGet address\n");
 		RC_LOG("FAIL: sceVideoOutGet sigscan returned 0");
-		return false;
+		return fail();
 	}
 
 	sceVideoOutGet_addr = liborbisutil::memory::read_offset(sceVideoOutGet_addr);
@@ -136,7 +161,7 @@ bool render_context::create(uint32_t flags, std::function<void(int)> user_callba
 	{
 		LOG_ERROR("failed to find video out handle address\n");
 		RC_LOG("FAIL: video_out_handle sigscan returned 0");
-		return false;
+		return fail();
 	}
 	RC_LOG("create: sigscans found both");
 
@@ -164,7 +189,7 @@ bool render_context::create(uint32_t flags, std::function<void(int)> user_callba
 	{
 		LOG_ERROR("failed to get video out info\n");
 		RC_LOG("FAIL: sceVideoOutGet returned null after retries");
-		return false;
+		return fail();
 	}
 	RC_LOG("create: video out ready");
 
@@ -201,13 +226,13 @@ bool render_context::create(uint32_t flags, std::function<void(int)> user_callba
 	// installing hooks we can't service.
 	if (target_count <= 0) {
 		RC_LOG("FAIL: target_count=0, no framebuffers - aborting");
-		return false;
+		return fail();
 	}
 
 	if (!create_device())
 	{
 		RC_LOG("FAIL: create_device() returned false");
-		return false;
+		return fail();
 	}
 	RC_LOG("create: create_device OK");
 
@@ -227,6 +252,7 @@ bool render_context::create(uint32_t flags, std::function<void(int)> user_callba
 		ImGui::SetAllocatorFunctions(allocMem, freeMem, nullptr);
 
 		ImGui::CreateContext();
+		imguiCreated = true;
 		ImGui_ImplOrbis_Init();
 
 		ImGui_ImplGnm_Init(load_fonts_cb);
@@ -267,7 +293,7 @@ bool render_context::create(uint32_t flags, std::function<void(int)> user_callba
 	{
 		snprintf(_rcbuf, sizeof(_rcbuf), "FAIL: gnm_loaded=%d videoout_loaded=%d",
 		         is_gnm_driver_loaded ? 1 : 0, is_sce_video_out_loaded ? 1 : 0); RC_LOG(_rcbuf);
-		return false;
+		return fail();
 	}
 	RC_LOG("create: gnm driver + videoout modules loaded");
 
@@ -534,7 +560,7 @@ texture render_context::create_texture(const std::string& file, bool should_use_
 	return tex;
 }
 
-const int render_context::get_target_count()
+int render_context::get_target_count()
 {
 	return target_count;
 }
@@ -549,7 +575,7 @@ bool render_context::is_initialized()
 
 void render_context::dump_render_targets()
 {
-	for (int i = 0; i < render_targets.size(); i++)
+	for (size_t i = 0; i < render_targets.size(); i++)
 	{
 		auto& target = render_targets[i];
 		LOG_INFO("Render Target %d:\n", i);

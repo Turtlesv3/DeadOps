@@ -11,6 +11,6 @@ for name in ("back","close","nav","open","select","updown"):
     wavs[name]=open(os.path.join(root,"sfx",name+".wav"),"rb").read()
     out.append(arr("sfx_"+name,wavs[name]))
 out.append("} // namespace embedded\n")
-p=os.path.join(root,"source","core","embedded_assets.hpp")
+p=os.path.join(root,"source","core","app","embedded_assets.hpp")
 open(p,"w",encoding="utf-8").write("".join(out))
 print("header bytes",os.path.getsize(p))

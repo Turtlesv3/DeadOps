@@ -44,7 +44,7 @@ namespace liborbisutil
 		{
 			static uintptr_t proc_base = get_process_base();
 
-			if (base == -1)
+			if (base == (uintptr_t)-1)
 				base = proc_base;
 
 			return reinterpret_cast<T>(base + address);

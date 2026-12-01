@@ -24,6 +24,7 @@ namespace liborbisutil
 
         template <typename T>
         T sigscan(const uint8_t* bytes, const uint8_t* mask, size_t pattern_size, std::string_view name = "") {
+            (void)name;
             return reinterpret_cast<T>(sigscan(bytes, mask, pattern_size));
         }
         template <typename T>

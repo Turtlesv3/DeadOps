@@ -15,12 +15,10 @@ enum Mode { MODE_ZM = 0, MODE_MP = 1 };
 
 // Load offsets + scripts from /data/DeadOps/t9/t9_offsets.ini and resolve pool.
 bool init(uint64_t base);
-bool isReady();
 void logStatus();
 
 // T9 script name hash: 63-bit FNV-1a (lowercase, '\' -> '/').
 // e.g. scripts/zm_common/load.gsc -> 0x5F85E82374C52031.
-uint64_t hashString(const char* text);
 
 struct ConfigScript {
     char name[128];
